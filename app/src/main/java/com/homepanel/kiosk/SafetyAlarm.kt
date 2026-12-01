@@ -45,6 +45,9 @@ class SafetyAlarm(private val app: App) : HaClient.Listener {
             else -> null
         }
 
+        /** Le détecteur est-il en alerte, d'après son état ? Null s'il ne répond plus : on n'en sait rien, et une alarme en cours continue. */
+        fun alert(state: String): Boolean? = if (isSilent(state)) null else state == "on"
+
         /**
          * Suite d'un changement d'état : [ringing] et [silenced] sont les détecteurs qui sonnent et ceux déjà confirmés.
          * Retourne vrai si [id] doit se mettre à sonner. Un détecteur qui revient au calme est oublié des deux listes,
@@ -60,11 +63,16 @@ class SafetyAlarm(private val app: App) : HaClient.Listener {
 
     private val ringing = LinkedHashSet<String>()
     private val silenced = HashSet<String>()
+    /** Détecteurs qui ont cessé de répondre pendant leur alarme. */
+    private val lost = HashSet<String>()
     private val alerts = HashMap<String, Alert>()
     private val siren = Siren(app)
 
     /** Défini par l'écran principal tant qu'il est à l'écran. */
     var onChange: (() -> Unit)? = null
+
+    /** Le détecteur de cette alerte a-t-il cessé de répondre ? */
+    fun isLost(a: Alert) = a.id in lost
 
     /** Alertes qui sonnent encore (à confirmer). */
     val active: List<Alert> get() = ringing.mapNotNull { alerts[it] }
@@ -78,10 +86,13 @@ class SafetyAlarm(private val app: App) : HaClient.Listener {
         for (id in ids) {
             if (!id.startsWith("binary_sensor.")) continue
             val e = app.ha.states[id]
+            // Détecteur brûlé, débranché, Home Assistant qui redémarre : l'alarme ne s'arrête pas pour autant. On le dit.
+            if (e != null && alert(e.state) == null) { if (id in ringing && lost.add(id)) changed = true; continue }
             val kind = kind(id, e?.attrs?.str("device_class").orEmpty())
             if (e == null || kind == null) { if (id in ringing || id in silenced) { step(id, false, ringing, silenced); alerts.remove(id); changed = true }; continue }
+            if (lost.remove(id)) changed = true
             val wasRinging = id in ringing
-            if (step(id, e.state == "on", ringing, silenced)) {
+            if (step(id, alert(e.state) == true, ringing, silenced)) {
                 val room = app.config.rooms.firstOrNull { it.find(id) != null }
                 // Un détecteur qui n'est dans aucune pièce, ou dont l'alarme est désactivée, n'est pas surveillé.
                 if (room == null || !enabled(kind)) { ringing.remove(id); continue }
@@ -109,7 +120,7 @@ class SafetyAlarm(private val app: App) : HaClient.Listener {
     fun silence() {
         silenced.addAll(ringing)
         silenced.remove(TEST)
-        ringing.clear()
+        ringing.clear(); lost.clear()
         alerts.remove(TEST)
         siren.stop()
         onChange?.invoke()
@@ -232,7 +243,7 @@ internal fun MainActivity.syncSafety() {
     }).apply { gravity = Gravity.CENTER; setPadding(0, dp(18), 0, dp(14)) })
     val f = SimpleDateFormat("HH:mm", I18n.locale)
     for (a in list) {
-        val what = if (a.id == SafetyAlarm.TEST) a.room else a.name + "  ·  " + a.room + "  ·  " + f.format(Date(a.at))
+        val what = if (a.id == SafetyAlarm.TEST) a.room else a.name + "  ·  " + a.room + "  ·  " + f.format(Date(a.at)) + (if (app.safety.isLost(a)) "  ·  " + tr("le détecteur ne répond plus") else "")
         box.addView(label(26f, 0xF2FFFFFF.toInt(), text = what).apply { gravity = Gravity.CENTER; setPadding(0, dp(4), 0, dp(4)) })
     }
     if (!test) box.addView(label(20f, 0xD9FFFFFF.toInt(), text = if (leakOnly) tr("Allez voir, et fermez l'eau si vous le pouvez.") else tr("Si vous voyez de la fumée ou si vous vous sentez mal, sortez de la maison.")).apply { gravity = Gravity.CENTER; setPadding(0, dp(16), 0, 0) })

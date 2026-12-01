@@ -60,22 +60,6 @@ object HomeText {
         }
     }
 
-    /** Durée pendant laquelle un lecteur en pause garde sa carte « En lecture ». */
-    const val PAUSE_GRACE = 10 * 60_000L
-
-    /**
-     * Un lecteur en pause l'est-il depuis peu ? D'après l'heure de sa dernière position (attribut
-     * media_position_updated_at de Home Assistant, mise à jour au moment de la pause). Sert quand l'app
-     * n'a pas vu le lecteur jouer elle-même (elle vient de démarrer).
-     */
-    fun pausedRecently(updatedAt: String, now: Long, grace: Long = PAUSE_GRACE): Boolean {
-        if (updatedAt.isEmpty()) return false
-        val t = try {
-            java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", java.util.Locale.US).parse(updatedAt.replace(Regex("\\.\\d+"), "").replace("Z", "+00:00"))?.time
-        } catch (_: Exception) { null } ?: return false
-        return now - t in 0 until grace
-    }
-
     /** Vrai quand le soleil est couché (entité sun.sun de Home Assistant) ; faux si elle est inconnue. */
     fun nightNow(): Boolean = try { App.instance.ha.states["sun.sun"]?.state == "below_horizon" } catch (_: Throwable) { false }
 

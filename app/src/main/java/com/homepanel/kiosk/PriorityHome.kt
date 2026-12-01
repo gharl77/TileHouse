@@ -14,11 +14,11 @@ import android.widget.TextView
 import java.util.Calendar
 
 /**
- * Accueil « par priorité » (réglage Apparence → Accueil) : au lieu d'un mur de pastilles toutes au même niveau,
+ * Accueil « par priorité » (page de réglages : Accueil → Disposition de l'accueil) : au lieu d'un mur de pastilles toutes au
+ * même niveau,
  *  - une zone « À voir maintenant » : au plus trois cartes, pour ce qui demande une action ou une vérification ;
- *  - une ligne discrète pour le reste (lumières allumées, stores, puissance…) ;
- *  - les mêmes cartes qu'avant, dans un ordre qui suit la journée (matin, journée, soir), avec le soir une carte
- *    « Pour la nuit ».
+ *  - des pastilles discrètes pour le reste (lumières allumées, stores, puissance…) ;
+ *  - des cartes choisies et ordonnées pour chaque moment de la journée, certaines sous condition.
  * L'accueil classique reste le choix par défaut.
  */
 object HomeFlow {
@@ -50,12 +50,9 @@ object HomeFlow {
         fun on(weekend: Boolean) = days == ALL_DAYS || (days == WEEKEND) == weekend
     }
 
+
     /** Réglage de l'accueil par priorité : les moments, du plus tôt au plus tard. */
     class Plan(val moments: List<Moment>) {
-        constructor(from: Map<String, Int>, cards: Map<String, List<String>>) : this(MOMENTS.map { Moment(it, "", from.getValue(it) * 60, ALL_DAYS, cards.getValue(it)) })
-        /** Heure de début de chaque moment, par identifiant. */
-        val from: Map<String, Int> get() = moments.associate { it.id to it.start / 60 }
-        val cards: Map<String, List<String>> get() = moments.associate { it.id to it.cards }
         fun find(id: String) = moments.firstOrNull { it.id == id }
     }
 
@@ -64,7 +61,8 @@ object HomeFlow {
         MORNING to listOf("birthday", "weather", "agenda", "notes", "previews", "favorites", "shortcuts", "cameras"),
         DAY to listOf("birthday", "notes", "weather", "agenda", "favorites", "shortcuts", "previews", "cameras"),
         EVENING to listOf("birthday", "night", "cameras", "notes", "favorites", "shortcuts", "weather", "agenda", "previews"))
-    val DEFAULT = Plan(DEFAULT_FROM, DEFAULT_CARDS)
+    private fun plan(from: Map<String, Int>, cards: Map<String, List<String>>) = Plan(MOMENTS.map { Moment(it, "", from.getValue(it) * 60, ALL_DAYS, cards.getValue(it)) })
+    val DEFAULT = plan(DEFAULT_FROM, DEFAULT_CARDS)
 
     private fun cardList(a: org.json.JSONArray?): List<String>? = a?.let { (0 until it.length()).map { i -> it.optString(i) }.filter { c -> isCard(c) }.distinct() }
 
@@ -96,7 +94,7 @@ object HomeFlow {
                 .let { l -> if (old && part?.optJSONArray("cards") != null && "weather" in l && "agenda" !in l) l.flatMap { if (it == "weather") listOf(it, "agenda") else listOf(it) } else l }
         }
         val ordered = from.getValue(MORNING) < from.getValue(DAY) && from.getValue(DAY) < from.getValue(EVENING)
-        return Plan(if (ordered) from else DEFAULT_FROM, cards)
+        return plan(if (ordered) from else DEFAULT_FROM, cards)
     }
 
     fun planJson(p: Plan): org.json.JSONObject = org.json.JSONObject().put("v", PLAN_VERSION).put("moments", org.json.JSONArray().also { a ->
@@ -113,9 +111,6 @@ object HomeFlow {
         today.lastOrNull { it.start <= minutes }?.let { return it.id }
         return (plan.moments.filter { it.on(weekendBefore) }.lastOrNull() ?: today.lastOrNull() ?: plan.moments.last()).id
     }
-
-    /** Moment de la journée à [hour] heures, un jour de semaine. */
-    fun moment(hour: Int, plan: Plan = DEFAULT): String = moment(hour * 60, false, plan)
 
     /** Le moment en cours à l'instant [now]. */
     fun momentAt(now: java.util.Calendar, plan: Plan): String {
@@ -166,7 +161,7 @@ object HomeFlow {
 
     /** L'ouverture [id] alerte-t-elle ? Le choix de l'utilisateur ([on], [off]) l'emporte sur la règle d'origine. */
     fun alerts(id: String, kind: String, room: String, name: String, on: Collection<String>, off: Collection<String>) =
-        if (id in on) true else if (id in off) false else alertByDefault(kind, room, name)
+        if (id in on) true else if (id in off) false else id.startsWith("cover.") || alertByDefault(kind, room, name)
 
     /**
      * Une porte ou une fenêtre ouverte mérite-t-elle une carte ? Oui si elle l'est depuis au moins [delayMinutes] ;
@@ -192,6 +187,11 @@ object HomeFlow {
     val KINDS = listOf("smoke", "lock", "door", "window", "light", "cover", "battery", "offline", "wear", "peak", "wx", "collect", "energy")
     /** Types dont la pastille n'est pas une alerte en soi : présents, ils comptent quand même si on les monte en carte. */
     private val QUIET = setOf("cover", "collect", "energy")
+    /** Types qu'un délai n'a pas de sens de retarder : la fumée ne se fait jamais attendre, une collecte et une puissance sont toujours là. */
+    val NO_DELAY = setOf("smoke", "collect", "energy")
+
+    /** La pastille [c] peut-elle devenir une carte ? Une alerte, ou un type calme que l'on a choisi de monter. */
+    fun active(c: Present.Chip) = c.level >= 1 || c.kind in QUIET
 
     /** [level] : où le type s'affiche ; [delay] : minutes à attendre avant qu'il devienne une carte. */
     data class Rule(val level: String, val delay: Int)
@@ -209,7 +209,7 @@ object HomeFlow {
         val o = try { org.json.JSONObject(json.ifBlank { "{}" }) } catch (_: Exception) { org.json.JSONObject() }
         return KINDS.associateWith { k ->
             val d = defaultRule(k, openDelay); val r = o.optJSONObject(k)
-            if (r == null) d else Rule(r.optString("level").takeIf { it in LEVELS } ?: d.level, r.optInt("delay", d.delay).coerceIn(0, 1440))
+            if (r == null) d else Rule(r.optString("level").takeIf { it in LEVELS } ?: d.level, if (k in NO_DELAY) 0 else r.optInt("delay", d.delay).coerceIn(0, 1440))
         }
     }
 
@@ -229,7 +229,7 @@ object HomeFlow {
     class Placed(val cards: List<Card>, val info: List<Present.Chip>)
 
     /**
-     * Range chaque pastille : carte « À voir maintenant », ligne d'information, ou rien. [ready] dit si le type a attendu
+     * Range chaque pastille : carte « À voir maintenant », pastille discrète, ou rien. [ready] dit si le type a attendu
      * son délai (minutes). Un type sans règle (pastille personnalisée, appareil suivi) garde son niveau propre.
      * Une pastille grave en soi (serrure bloquée, pointe en cours) reste rouge même réglée sur « ambre ».
      */
@@ -237,12 +237,11 @@ object HomeFlow {
         val cards = ArrayList<Card>(); val info = ArrayList<Present.Chip>()
         for (c in chips) {
             val r = rules[c.kind] ?: Rule(if (c.level >= 1) AMBER else INFO, 0)
-            val active = c.level >= 1 || c.kind in QUIET
             when {
                 r.level == HIDDEN -> Unit
                 // « Aucune fumée » n'apprend rien : la fumée ne compte que détectée, et c'est alors une alerte.
                 c.kind == "smoke" && c.level < 1 -> Unit
-                r.level == INFO || !active || !ready(c, r.delay) -> info.add(c)
+                r.level == INFO || !active(c) || !ready(c, r.delay) -> info.add(c)
                 else -> cards.add(Card(c, r.level == RED || c.level >= 2))
             }
         }
@@ -269,8 +268,17 @@ object HomeFlow {
     fun headlines(feeds: List<Pair<String, List<Headline>>>, count: Int): List<Headline> =
         feeds.flatMap { it.second }.distinctBy { it.title.trim().lowercase() }.sortedByDescending { it.date }.take(count.coerceIn(1, 20))
 
+    /** Disposition des nouvelles : nombre de colonnes et taille des images (dp). */
+    data class NewsLook(val columns: Int, val imageW: Int, val imageH: Int)
+
+    /** Pour une carte dont le contenu fait [width] dp : deux colonnes s'il y a la place, et des images plus petites dans une tuile étroite. */
+    fun newsLook(width: Int): NewsLook {
+        val columns = if (width >= 760) 2 else 1
+        val tile = (width - 12 * (columns - 1)) / columns
+        return if (tile >= 440) NewsLook(columns, 164, 110) else NewsLook(columns, 112, 84)
+    }
+
     /** Largeur d'une carte : « half » la moitié, « third » le tiers, sinon toute la largeur. */
-    val SIZES = listOf("full", "half", "third")
     fun width(size: String): Float = when (size) { "half" -> 0.5f; "third" -> 1f / 3f; else -> 1f }
 
     /**
@@ -295,13 +303,13 @@ object HomeFlow {
     }
 
     /**
-     * Ce qui va bien, pour la ligne « Tout est en ordre » : seulement des faits vérifiés dans la maison, et seulement pour
-     * ce qu'elle possède ([hasLocks]…). [unlocked], [open], [lightsOn] : combien ne sont pas dans cet état.
+     * Ce qui va bien, pour la ligne « Tout est en ordre » : seulement des faits vérifiés, et seulement pour ce que la maison
+     * possède ([kinds] : ses types d'appareils). Une serrure ou un capteur muet empêche d'affirmer quoi que ce soit de son type.
      */
-    fun allClear(hasLocks: Boolean, unlocked: Int, hasOpenings: Boolean, open: Int, hasLights: Boolean, lightsOn: Int): List<String> = listOfNotNull(
-        if (hasLocks && unlocked == 0) tr("Serrures verrouillées") else null,
-        if (hasOpenings && open == 0) tr("Portes et fenêtres fermées") else null,
-        if (hasLights && lightsOn == 0) tr("Lumières éteintes") else null)
+    fun allClear(kinds: Set<String>, n: HomeCare.Night): List<String> = listOfNotNull(
+        if ("lock" in kinds && n.locked) tr("Serrures verrouillées") else null,
+        if (("door" in kinds || "window" in kinds) && n.closed) tr("Portes et fenêtres fermées") else null,
+        if ("light" in kinds && n.lights.isEmpty()) tr("Lumières éteintes") else null)
 
     /** Groupes d'appareils d'une carte de pièce, que l'on peut masquer un à un. */
     val ROOM_GROUPS = listOf("light", "switch", "climate", "cover", "lock", "other")
@@ -319,21 +327,59 @@ object HomeFlow {
     /** Ordre d'importance des pastilles de même niveau : la sécurité d'abord. */
     private val RANK = listOf("smoke", "leak", "lock", "door", "window", "peak", "wx", "battery", "offline", "wear", "custom")
 
-    /**
-     * Ce qui demande une action ou une vérification : toute pastille d'alerte (orange ou rouge), sauf les lumières
-     * allumées et les stores ouverts, qui sont de l'information. Les plus graves d'abord.
-     */
-    fun attention(chips: List<Present.Chip>): List<Present.Chip> =
-        chips.filter { it.level >= 1 && it.kind != "light" && it.kind != "cover" }
-            .sortedWith(compareByDescending<Present.Chip> { it.level }.thenBy { RANK.indexOf(it.kind).let { i -> if (i < 0) RANK.size else i } })
-
-    /** Le reste : l'information, sur la ligne discrète. */
-    fun info(chips: List<Present.Chip>): List<Present.Chip> = attention(chips).let { a -> chips.filter { it !in a } }
-
     /** « Salon, Cuisine, Bureau et 3 autres pièces ». */
     fun rooms(names: List<String>): String = when {
         names.size <= 3 -> names.joinToString(", ")
         else -> names.take(3).joinToString(", ") + " " + tr("et") + " " + Present.plural(names.size - 3, tr("1 autre pièce"), tr("autres pièces"))
+    }
+}
+
+/** Ce que la maison permet : pourquoi une carte n'aurait rien à montrer, ou une condition ne serait jamais remplie. */
+object HomeCards {
+    private val PRESENCE = setOf("motion", "occupancy", "presence")
+    fun isPresence(e: EntityState?) = e != null && e.domain == "binary_sensor" && e.attrs.str("device_class") in PRESENCE
+    private fun senses(rooms: List<Room>, states: Map<String, EntityState>) = rooms.any { r -> r.entities.any { isPresence(states[it.id]) } }
+
+    /** Les pièces où se trouvent les caméras de la carte [card]. */
+    fun cameraRooms(cfg: ConfigStore, card: String): List<Room> =
+        (if (card == "cameras") cfg.homeCameras else listOf(card.removePrefix("camera:"))).let { cams -> cfg.rooms.filter { r -> cams.any { r.find(it) != null } } }
+
+    /** Le capteur de puissance qui sert de référence (le premier choisi), ou null. */
+    fun power(cfg: ConfigStore, states: Map<String, EntityState>): EntityState? =
+        cfg.energySensors.asSequence().mapNotNull { states[it] }.firstOrNull { it.attrs.str("device_class") == "power" }
+
+    /** Ce qui manque pour que la condition [cond] de la carte [card] puisse être remplie ; "" si rien ne manque. */
+    fun missing(cfg: ConfigStore, states: Map<String, EntityState>, card: String, cond: String, bell: Boolean): String {
+        val room = cfg.rooms.firstOrNull { it.id == card.removePrefix("room:") }
+        return when (cond) {
+            "motion" -> cameraRooms(cfg, card).let { r -> if (r.isEmpty()) tr("aucune caméra choisie") else if (senses(r, states)) "" else tr("aucun capteur de mouvement dans la pièce de la caméra") }
+            "bell" -> if (bell) "" else tr("aucune sonnette")
+            "events" -> if (cfg.calendars.isEmpty()) tr("aucun calendrier choisi") else ""
+            "peak" -> if (cfg.peakCalendar.isEmpty()) tr("aucun calendrier de pointes") else ""
+            "power" -> if (power(cfg, states) == null) tr("aucun capteur de puissance") else ""
+            "alert" -> if (cfg.weatherAlerts.isEmpty()) tr("aucun capteur d'alerte météo") else ""
+            "light" -> if (room != null && room.entities.none { Present.domain(it.id) == "light" }) tr("aucune lumière dans cette pièce") else ""
+            "presence" -> if (room != null && !senses(listOf(room), states)) tr("aucun capteur de mouvement ou de présence dans cette pièce") else ""
+            else -> ""
+        }
+    }
+
+    /** Section de « Sections affichées » dont dépend une carte. */
+    private val SECTION = mapOf("birthday" to "birthdays", "notes" to "notes", "weather" to "weather", "agenda" to "agenda", "favorites" to "favorites",
+        "shortcuts" to "shortcuts", "previews" to "previews", "cameras" to "cameras", "energy" to "energy")
+
+    /** Pourquoi la carte [card] n'aurait rien à montrer en ce moment ; "" si elle a de quoi. */
+    fun empty(cfg: ConfigStore, card: String): String = when {
+        SECTION[card]?.let { !cfg.shows(it) } == true -> tr("masquée dans Sections affichées")
+        card in setOf("favorites", "previews", "cameras") && !cfg.sideNav -> tr("seulement avec les pièces à gauche de l'écran")
+        card == "weather" && cfg.weatherEntity.isEmpty() -> tr("aucune entité météo")
+        card == "agenda" && cfg.calendars.isEmpty() -> tr("aucun calendrier choisi")
+        card == "favorites" && cfg.homeFavorites.isEmpty() -> tr("aucun favori choisi")
+        card == "cameras" && cfg.homeCameras.isEmpty() -> tr("aucune caméra choisie")
+        card == "shortcuts" && Shortcuts.forHome(cfg).isEmpty() -> tr("aucun raccourci sur l'accueil")
+        card == "energy" && cfg.energySensors.isEmpty() -> tr("aucun capteur d'électricité")
+        card == "news" && (0 until cfg.morningSources.length()).none { i -> cfg.morningSources.optJSONObject(i)?.let { HomeExtras.isFeed(it) } == true } -> tr("aucun flux de nouvelles")
+        else -> ""
     }
 }
 
@@ -344,7 +390,7 @@ internal fun MainActivity.showPriorityHome() {
     clearContent()
     backBtn.visibility = View.GONE
     subtitleView.visibility = View.VISIBLE
-    // Zone « À voir maintenant » et ligne d'information : remplies par updateHomeHeader, à chaque changement d'état.
+    // Zone « À voir maintenant » et pastilles discrètes : remplies par updateHomeHeader, à chaque changement d'état.
     attentionBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }.also { content.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
     infoLine = FlowLayout(this).apply { maxRows = 2 }.also { content.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12); bottomMargin = dp(8) }) }
     updateHomeHeader()
@@ -402,18 +448,18 @@ internal fun MainActivity.showPriorityHome() {
             main.addView(box, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             content = box
             try { units[idx].second() } finally { content = main }
-            priorityRefresh.add { showCard(box, cardShown(units[idx].first, conds[idx])) }
+            priorityLayout.add { showCard(box, cardShown(units[idx].first, conds[idx])) }
             continue
         }
         // Pas de largeur totale imposée : une colonne masquée (rien ne joue) laisse sa place à ses voisines.
         val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         main.addView(line, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         val shares = HomeFlow.fill(row.map { widths[it] })
+        val cols = ArrayList<LinearLayout>()
         row.forEachIndexed { k, idx ->
             val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            line.addView(col, LinearLayout.LayoutParams(0, MATCH_PARENT, shares[k]).apply { if (k > 0) marginStart = dp(12) })
-            // Une colonne dont la carte s'est masquée disparaît avec elle (vérifié après chaque mise à jour des cartes).
-            priorityRefresh.add { showCard(col, cardShown(units[idx].first, conds[idx]) && !(col.childCount > 0 && (0 until col.childCount).all { col.getChildAt(it).visibility == View.GONE })) }
+            cols.add(col)
+            line.addView(col, LinearLayout.LayoutParams(0, MATCH_PARENT, shares[k]))
             // La carte se dessine dans sa colonne plutôt que dans la page.
             content = col
             try { units[idx].second() } finally { content = main }
@@ -422,15 +468,26 @@ internal fun MainActivity.showPriorityHome() {
             // Une carte seule dans sa colonne prend la hauteur de la rangée : les voisines s'alignent.
             if (col.childCount == 1) col.getChildAt(0).let { v -> (v.layoutParams as LinearLayout.LayoutParams).apply { height = 0; weight = 1f }; v.requestLayout() }
         }
+        // Une colonne vide (pas d'anniversaire, rien ne joue) ou dont la condition n'est pas remplie disparaît : ses voisines
+        // prennent sa place, et la première visible touche le bord.
+        priorityLayout.add {
+            row.forEachIndexed { k, idx -> showCard(cols[k], cardShown(units[idx].first, conds[idx]) && (0 until cols[k].childCount).any { cols[k].getChildAt(it).visibility != View.GONE }) }
+            var first = true
+            for (c in cols) if (c.visibility != View.GONE) {
+                val gap = if (first) 0 else dp(12); first = false
+                val lp = c.layoutParams as LinearLayout.LayoutParams
+                if (lp.marginStart != gap) { lp.marginStart = gap; c.layoutParams = lp }
+            }
+        }
     }
-    for (r in priorityRefresh) r()
+    refreshPriorityCards()
     updateRail()
     if (!cfg.sideNav) addFloorSections()
     if (System.currentTimeMillis() - homeDataAt > 10 * 60_000L) loadHomeData()
 }
 
 /**
- * Remplit la zone « À voir maintenant » et la ligne d'information à partir des pastilles de la maison.
+ * Remplit la zone « À voir maintenant » et les pastilles discrètes à partir des pastilles de la maison.
  * [make] fabrique la pastille d'origine : son toucher (ouvrir la liste, le détail…) est repris tel quel.
  */
 internal fun MainActivity.updatePriorityHeader(chips: List<Present.Chip>, make: (Present.Chip, () -> Unit) -> View) {
@@ -457,7 +514,7 @@ internal fun MainActivity.updatePriorityHeader(chips: List<Present.Chip>, make: 
         homeRoom().entities.filter { Present.chipKind(it.id, app.ha.states[it.id]) == kind && Present.atRest(kind, app.ha.states[it.id]) }
     }
     // Depuis quand chaque type d'alerte est présent : sert au délai des types qui n'ont pas d'appareil daté (piles, hors ligne…).
-    val present = chips.filter { it.level >= 1 }.map { it.kind }.toSet()
+    val present = chips.filter { HomeFlow.active(it) }.map { it.kind }.toSet()
     prioritySeen.keys.retainAll(present); for (k in present) if (k !in prioritySeen) prioritySeen[k] = nowMs
     fun waited(list: List<RoomEntity>, delay: Int) = list.any { HomeFlow.overdue(app.ha.states[it.id]?.changed ?: 0L, nowMs, delay) }
     val placed = HomeFlow.place(chips, rules) { c, delay ->
@@ -468,25 +525,32 @@ internal fun MainActivity.updatePriorityHeader(chips: List<Present.Chip>, make: 
             delay == 0 -> true
             c.kind == "lock" && night.locks.isNotEmpty() -> waited(night.locks, delay)
             c.kind == "light" && night.lights.isNotEmpty() -> waited(night.lights, delay)
+            c.kind == "lock" && night.mute.isNotEmpty() -> waited(night.mute, delay)
             else -> nowMs - (prioritySeen[c.kind] ?: nowMs) >= delay * 60_000L
         }
     }
     val attention = placed.cards; val info = placed.info
     fun since(list: List<RoomEntity>) = list.mapNotNull { app.ha.states[it.id]?.changed }.filter { it > 0 }.minOrNull()?.let { HomeFlow.since(it, nowMs) }.orEmpty()
     // Rien n'a changé à l'écran : on ne reconstruit pas (cette fonction est rappelée chaque minute pour les durées).
-    val key = attention.joinToString("|") { it.chip.text + it.red } + "#" + info.joinToString("|") { it.text } + "#" + lateDoors.size + since(lateDoors) + "/" + lateWindows.size + since(lateWindows) + "/" + since(night.locks) + "/" + inverted.joinToString { it + resting.getValue(it).size } + "/" + night.locks.size + "." + night.openings.size + "." + night.lights.size
-    if (key == priorityKey && box.childCount > 0) { for (r in priorityRefresh) r(); return }
+    val key = attention.joinToString("|") { it.chip.text + it.red } + "#" + info.joinToString("|") { it.text } + "#" + lateDoors.size + since(lateDoors) + "/" + lateWindows.size + since(lateWindows) + "/" + since(night.locks) + "/" + inverted.joinToString { k -> k + resting.getValue(k).joinToString(",") { it.id } } + "/" +
+        listOf(lateDoors, lateWindows, night.locks, night.mute, night.settling, night.blind, night.openings, night.lights).joinToString(";") { l -> l.joinToString(",") { it.id } } + app.ha.reachable
+    if (key == priorityKey && box.childCount > 0) { refreshPriorityCards(); return }
     priorityKey = key
     box.removeAllViews()
     if (attention.isEmpty()) {
+        val kinds = homeRoom().entities.mapNotNull { Present.chipKind(it.id, app.ha.states[it.id]) }.toSet()
+        // « Tout est en ordre » ne se dit que si c'est vrai : une serrure déverrouillée ou muette, une porte qui alerte et reste
+        // ouverte peuvent être rangées ailleurs par les réglages, sans que tout soit en ordre pour autant.
+        val openAlerts = night.openings.any { val e = app.ha.states[it.id]; HomeFlow.alerts(it.id, Present.chipKind(it.id, e).orEmpty(), roomName[it.id].orEmpty(), it.name ?: e?.name.orEmpty(), alertOn, alertOff) }
+        val sure = app.ha.reachable && night.locked && !openAlerts
+        val tint = if (sure) HomeCare.GREEN else Skin.fg(0xB3)
         box.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = roundRect(0x2434C759, dpf(18)); setPadding(dp(16), dp(10), dp(16), dp(10))
-            addView(label(15f, HomeCare.GREEN, true, "✓").apply { setPadding(0, 0, dp(10), 0) })
+            background = roundRect(if (sure) 0x2434C759 else Skin.fg(0x12), dpf(18)); setPadding(dp(16), dp(10), dp(16), dp(10))
+            addView(label(15f, tint, true, if (sure) "✓" else "–").apply { setPadding(0, 0, dp(10), 0) })
+            addView(label(15f, tint, text = tr(if (!app.ha.reachable) "Home Assistant ne répond pas" else if (sure) "Tout est en ordre" else "Rien à voir maintenant")))
             // Avec ce qui a été vérifié : « Serrures verrouillées · Portes et fenêtres fermées ».
-            val kinds = homeRoom().entities.mapNotNull { Present.chipKind(it.id, app.ha.states[it.id]) }.toSet()
-            val facts = HomeFlow.allClear("lock" in kinds, night.locks.size, "door" in kinds || "window" in kinds, night.openings.size, "light" in kinds, night.lights.size)
-            addView(label(15f, HomeCare.GREEN, text = tr("Tout est en ordre")))
+            val facts = if (app.ha.reachable) HomeFlow.allClear(kinds, night) else emptyList()
             if (facts.isNotEmpty()) addView(label(14f, Skin.fg(0xB3), text = facts.joinToString("  ·  ")).apply { setPadding(dp(14), 0, 0, 0); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
     } else {
@@ -503,16 +567,18 @@ internal fun MainActivity.updatePriorityHeader(chips: List<Present.Chip>, make: 
             val tint = if (red) HomeCare.RED else 0xFFFFB300.toInt()
             // Sous le titre : de quoi il s'agit, et ce que la tablette peut ou non y faire.
             val flipped = c.kind in inverted
-            val detail = when { flipped -> names(resting.getValue(c.kind)); c.kind == "door" -> names(lateDoors); c.kind == "window" -> names(lateWindows); c.kind == "lock" -> names(night.locks); else -> "" }
+            val detail = when { flipped -> names(resting.getValue(c.kind)); c.kind == "door" -> names(lateDoors); c.kind == "window" -> names(lateWindows); c.kind == "lock" -> names(night.locks.ifEmpty { night.mute }); else -> "" }
             // Le titre ne compte que les ouvertures qui ont dépassé le délai, et dit depuis quand la plus ancienne est ouverte.
             val heading = when (if (flipped) "" else c.kind) {
                 "door" -> Present.plural(lateDoors.size, tr("Porte ouverte"), tr("portes ouvertes"))
                 "window" -> Present.plural(lateWindows.size, tr("Fenêtre ouverte"), tr("fenêtres ouvertes"))
                 else -> c.text
             }
-            val elapsed = when (if (flipped) "" else c.kind) { "door" -> since(lateDoors); "window" -> since(lateWindows); "lock" -> since(night.locks); else -> "" }
-            // Une carte sans précision dit au moins qu'on peut la toucher pour en savoir plus.
-            val hint = when (if (flipped) "" else c.kind) { "door", "window" -> listOf(tr("À fermer à la main"), elapsed).filter { it.isNotEmpty() }.joinToString(" · "); "lock" -> elapsed; else -> if (detail.isEmpty()) tr("Toucher pour voir le détail") else "" }
+            val elapsed = when (if (flipped) "" else c.kind) { "door" -> since(lateDoors); "window" -> since(lateWindows); "lock" -> since(night.locks.ifEmpty { night.mute }); else -> "" }
+            // Une carte sans précision dit au moins qu'on peut la toucher pour en savoir plus. « À la main » seulement si rien
+            // de la carte ne se ferme d'ici : une porte de garage motorisée, si.
+            val byHand = (if (c.kind == "door") lateDoors else lateWindows).none { Present.isGate(app.ha.states[it.id]) }
+            val hint = when (if (flipped) "" else c.kind) { "door", "window" -> listOf(tr(if (byHand) "À fermer à la main" else "Toucher pour voir le détail"), elapsed).filter { it.isNotEmpty() }.joinToString(" · "); "lock" -> listOf(if (night.locks.isEmpty()) night.mute.firstOrNull()?.let { HomeCare.lastKnown(app.ha.states[it.id]) }.orEmpty() else "", elapsed).filter { it.isNotEmpty() }.joinToString(" · "); else -> if (detail.isEmpty()) tr("Toucher pour voir le détail") else "" }
             // Ce que la tablette peut régler d'un toucher, sans ouvrir la liste : verrouiller, ou éteindre les lumières.
             val fix = when (HomeFlow.cardAction(c.kind, flipped)) { "lock" -> night.locks; "off" -> night.lights; else -> emptyList() }
             val card = LinearLayout(this).apply {
@@ -529,17 +595,20 @@ internal fun MainActivity.updatePriorityHeader(chips: List<Present.Chip>, make: 
                     gravity = Gravity.CENTER; background = roundRect(tint, dpf(20)); setPadding(dp(16), dp(10), dp(16), dp(10)); isClickable = true
                     setOnClickListener {
                         if (haOffline()) return@setOnClickListener
-                        for (re in fix) Present.bulkOff(app.ha, re.id, app.ha.states[re.id])
+                        // La liste du moment où l'on touche : une lampe a pu s'allumer depuis le dessin de la carte.
+                        val n = HomeCare.night(homeRoom(), app.ha.states)
+                        for (re in if (c.kind == "lock") n.locks else n.lights) Present.bulkOff(app.ha, re.id, app.ha.states[re.id])
                         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                     }
                 }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(10) })
                 // Même effet qu'un toucher sur la pastille : la liste, le détail ou la fenêtre de l'alerte.
                 setOnClickListener { make(c) {}.performClick() }
             }
-            row.addView(card, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (i > 0) marginStart = dp(12) })
+            // Toutes de la hauteur de la plus haute (les places vides aussi : sinon la rangée prendrait leur hauteur).
+            row.addView(card, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { if (i > 0) marginStart = dp(12) })
         }
         // Moins de trois cartes : elles gardent une largeur de carte, pas toute la rangée.
-        repeat(HomeFlow.MAX_ATTENTION - shown.size) { row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = dp(12) }) }
+        repeat(HomeFlow.MAX_ATTENTION - shown.size) { row.addView(View(this), LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = dp(12) }) }
         box.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         if (attention.size > shown.size) box.addView(label(14f, Skin.fg(0xCC), true, "+ " + Present.plural(attention.size - shown.size, tr("1 autre"), tr("autres"))).apply {
             setPadding(dp(4), dp(8), dp(4), 0); isClickable = true
@@ -555,7 +624,13 @@ internal fun MainActivity.updatePriorityHeader(chips: List<Present.Chip>, make: 
         line.addView(more); line.resetOverflow()
         line.visibility = if (info.isEmpty()) View.GONE else View.VISIBLE
     }
-    for (r in priorityRefresh) r()
+    refreshPriorityCards()
+}
+
+/** Remet à jour les cartes de l'accueil par priorité : leur contenu d'abord, puis ce qu'on montre ou masque. */
+internal fun MainActivity.refreshPriorityCards() {
+    for (r in priorityRefresh.toList()) r()
+    for (l in priorityLayout.toList()) l()
 }
 
 /** Carte « Pour la nuit » (le soir) : ce qui reste allumé, avec le raccourci du coucher et « Tout éteindre ». */
@@ -585,16 +660,17 @@ internal fun MainActivity.addNightCard(opts: HomeFlow.Options = HomeFlow.Options
     val roomOf = HashMap<String, Room>()
     for (r in cfg.rooms) for (e in r.entities) roomOf.putIfAbsent(e.id, r)
     val refresh = {
-        val lights = HomeCare.night(homeRoom(), app.ha.states).lights
         val night = HomeCare.night(homeRoom(), app.ha.states)
-        title.text = if (lights.isEmpty()) tr("Tout est éteint") else Present.plural(lights.size, tr("1 lumière encore allumée"), tr("lumières encore allumées"))
+        val lights = night.lights
+        title.text = if (!app.ha.reachable) tr("Home Assistant ne répond pas") else if (lights.isEmpty()) tr("Tout est éteint") else Present.plural(lights.size, tr("1 lumière encore allumée"), tr("lumières encore allumées"))
         // Option : rappeler aussi les serrures restées déverrouillées, sous les pièces encore allumées.
         val locks = if (opts.bool("night", "locks", false) && night.locks.isNotEmpty()) Present.plural(night.locks.size, tr("1 serrure déverrouillée"), tr("serrures déverrouillées")) else ""
-        detail.text = listOf(HomeFlow.rooms(lights.mapNotNull { roomOf[it.id]?.name }.distinct()), locks).filter { it.isNotEmpty() }.joinToString("\n")
+        val mute = if (opts.bool("night", "locks", false) && night.mute.isNotEmpty()) Present.plural(night.mute.size, tr("Serrure sans réponse"), tr("serrures sans réponse")) else ""
+        detail.text = listOf(HomeFlow.rooms(lights.mapNotNull { roomOf[it.id]?.name }.distinct()), locks, mute).filter { it.isNotEmpty() }.joinToString("\n")
         detail.visibility = if (detail.text.isEmpty()) View.GONE else View.VISIBLE
         allOff.visibility = if (lights.isEmpty() || !opts.bool("night", "allOff", true)) View.GONE else View.VISIBLE
         allOff.setOnClickListener {
-            if (!haOffline()) { for (re in lights) Present.bulkOff(app.ha, re.id, app.ha.states[re.id]); allOff.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) }
+            if (!haOffline()) { for (re in HomeCare.night(homeRoom(), app.ha.states).lights) Present.bulkOff(app.ha, re.id, app.ha.states[re.id]); allOff.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) }
         }
         buttons.visibility = if (buttons.childCount == 1 && allOff.visibility == View.GONE) View.GONE else View.VISIBLE
     }
@@ -606,7 +682,7 @@ internal fun MainActivity.addNightCard(opts: HomeFlow.Options = HomeFlow.Options
 internal fun MainActivity.followMoment() {
     if (!priorityHome || roomIndex != MainActivity.HOME) return
     // Fin de l'aperçu d'un moment : l'accueil revient à l'heure réelle.
-    if (previewMoment.isNotEmpty() && SystemClock.uptimeMillis() >= previewUntil) { previewMoment = ""; if (dialog?.isShowing != true) showHome() }
+    if (previewMoment.isNotEmpty() && SystemClock.uptimeMillis() >= previewUntil && dialog?.isShowing != true) { previewMoment = ""; showHome() }
     // Chaque minute : les durées (« depuis 40 min ») avancent, et une ouverture peut dépasser le délai.
     if (SystemClock.uptimeMillis() - priorityTickAt >= 60_000) { priorityTickAt = SystemClock.uptimeMillis(); updateHomeHeader() }
     if (cfg.homeFixedOrder || previewMoment.isNotEmpty()) return
@@ -626,10 +702,10 @@ private fun MainActivity.homeCard(title: String, onTap: (() -> Unit)? = null): L
     return card
 }
 
-/** Carte « Énergie » : la puissance du moment et la consommation du jour des capteurs choisis ; un toucher ouvre le détail. */
+/** Carte « Électricité » : la puissance du moment et la consommation du jour des capteurs choisis ; un toucher ouvre le détail. */
 internal fun MainActivity.addEnergyCard(opts: HomeFlow.Options) {
     if (cfg.energySensors.isEmpty() || !cfg.shows("energy")) return
-    val card = homeCard(tr("Énergie")) { showEnergy() }
+    val card = homeCard(tr("Électricité")) { showEnergy() }
     val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
     card.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
     val live = opts.bool("energy", "live", true); val today = opts.bool("energy", "today", true)
@@ -650,12 +726,12 @@ internal fun MainActivity.addEnergyCard(opts: HomeFlow.Options) {
                 addView(label(13.5f, Skin.mute, text = listOf(e.name, note).filter { it.isNotEmpty() }.joinToString(" · ")).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
             }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (row.childCount > 0) marginStart = dp(16) })
         }
-        card.visibility = if (row.childCount == 0) View.GONE else View.VISIBLE
+        showCard(card, row.childCount > 0)
     }
     refresh(); priorityRefresh.add(refresh)
 }
 
-/** Carte « Musique en cours » : ce que jouent les lecteurs des pièces ; un toucher montre les affiches. */
+/** Carte « En lecture » : ce que jouent les lecteurs des pièces ; un toucher montre les affiches. */
 internal fun MainActivity.addMusicCard(opts: HomeFlow.Options) {
     val only = opts.bool("music", "onlyPlaying", true)
     fun playing() = playersInRooms().map { it.first }.filter { it.state == "playing" }.sortedByDescending { playStart[it.id] ?: 0L }
@@ -665,7 +741,7 @@ internal fun MainActivity.addMusicCard(opts: HomeFlow.Options) {
     card.addView(title); card.addView(detail)
     val refresh = {
         val list = playing(); val e = list.firstOrNull()
-        card.visibility = if (e == null && only) View.GONE else View.VISIBLE
+        showCard(card, e != null || !only)
         title.text = e?.attrs?.str("media_title")?.ifEmpty { e.name } ?: tr("Rien ne joue")
         detail.text = if (e == null) "" else listOf(e.attrs.str("media_artist"), e.name.takeIf { it != title.text }.orEmpty(),
             if (list.size > 1) "+ " + Present.plural(list.size - 1, tr("1 autre"), tr("autres")) else "").filter { it.isNotEmpty() }.joinToString(" · ")
@@ -680,7 +756,7 @@ internal fun MainActivity.addRoomCard(roomId: String, hide: Set<String>) {
     val room = cfg.rooms[index]
     val list = room.entities.filter {
         Present.domain(it.id) != "camera" && !Present.isHeaderSensor(it.id, app.ha.states[it.id]) && !hasPlayerCard(it.id) &&
-            HomeFlow.roomGroup(Present.domain(it.id)) !in hide && it.id !in tiles
+            HomeFlow.roomGroup(Present.domain(it.id)) !in hide
     }
     if (list.isEmpty()) return
     content.addView(sectionLabel(room.name + "  ›").apply { setPadding(dp(2), dp(16), 0, dp(10)); isClickable = true; setOnClickListener { openRoom(index) } })
@@ -689,18 +765,18 @@ internal fun MainActivity.addRoomCard(roomId: String, hide: Set<String>) {
     content.addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 }
 
-/** Appareils ajoutés un à un : ceux qui se suivent dans la liste forment une rangée de tuiles. Un appareil déjà à l'écran n'est pas répété. */
+/** Appareils ajoutés un à un : ceux qui se suivent dans la liste forment une rangée de tuiles. */
 internal fun MainActivity.addEntityCards(ids: List<String>) {
-    val list = ids.mapNotNull { id -> cfg.rooms.firstNotNullOfOrNull { it.find(id) } }.filter { it.id !in tiles }.distinctBy { it.id }
+    val list = ids.mapNotNull { id -> cfg.rooms.firstNotNullOfOrNull { it.find(id) } }.distinctBy { it.id }
     if (list.isEmpty()) return
     val grid = TileGrid(this)
     for (re in list) grid.addView(deviceTile(re, HOME_SHELF))
     content.addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
 }
 
-/** Caméras ajoutées une à une, en grandes vignettes ; une caméra déjà à l'écran n'est pas répétée. */
+/** Caméras ajoutées une à une, en grandes vignettes. */
 internal fun MainActivity.addCameraCards(ids: List<String>) {
-    val list = ids.mapNotNull { id -> cfg.rooms.firstNotNullOfOrNull { it.find(id) } }.filter { it.id !in cameraTiles }.distinctBy { it.id }
+    val list = ids.mapNotNull { id -> cfg.rooms.firstNotNullOfOrNull { it.find(id) } }.distinctBy { it.id }
     if (list.isEmpty()) return
     val grid = CameraGrid(this)
     for (re in list) {
@@ -708,7 +784,7 @@ internal fun MainActivity.addCameraCards(ids: List<String>) {
         v.name = Present.displayName(re, app.ha.states[re.id], "")
         v.setOnClickListener { openLive(re, HOME_SHELF) }
         grid.addView(v)
-        cameraTiles[re.id] = v
+        cameraTiles.add(re.id, v)
     }
     content.addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
     handler.post(snapshotTick)
@@ -733,6 +809,10 @@ internal fun MainActivity.addNewsCard(opts: HomeFlow.Options) {
         setOnClickListener { openMorning(newsOnly = true) }
     }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(14); gravity = Gravity.CENTER_HORIZONTAL })
 
+    // Une ou deux colonnes, et la taille des images, selon la largeur de la carte (une demi-largeur n'a la place que d'une).
+    var look = HomeFlow.newsLook(if (HomeFlow.width(opts.str("news", "size")) >= 1f) 1000 else 500)
+    /** L'âge affiché de chaque nouvelle, remis à jour sans redessiner la carte. */
+    val ages = ArrayList<Pair<TextView, Long>>()
     fun tile(h: HomeFlow.Headline): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         background = roundRect(Skin.fg(0x12), dpf(18)); setPadding(dp(10), dp(10), dp(16), dp(10))
@@ -745,11 +825,11 @@ internal fun MainActivity.addNewsCard(opts: HomeFlow.Options) {
             frame.addView(img, android.widget.FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             Feeds.image(h.image, dp(340)) { b -> if (b != null) { img.setImageBitmap(b); img.visibility = View.VISIBLE } }
         }
-        addView(frame, LinearLayout.LayoutParams(dp(164), dp(110)).apply { marginEnd = dp(16) })
+        addView(frame, LinearLayout.LayoutParams(dp(look.imageW), dp(look.imageH)).apply { marginEnd = dp(16) })
         val col = LinearLayout(this@addNewsCard).apply { orientation = LinearLayout.VERTICAL }
         if (h.source.isNotEmpty()) col.addView(label(12f, Skin.accent, true, h.source.uppercase(I18n.locale)).apply { letterSpacing = 0.07f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
         col.addView(label(17f, Skin.ink, true, h.title).apply { maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.08f); setPadding(0, dp(3), 0, 0) })
-        if (h.date > 0) col.addView(label(13f, Skin.mute, text = relativeTime(h.date)).apply { setPadding(0, dp(5), 0, 0) })
+        if (h.date > 0) col.addView(label(13f, Skin.mute, text = relativeTime(h.date)).apply { setPadding(0, dp(5), 0, 0); ages.add(this to h.date) })
         addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         if (h.summary.isNotEmpty()) {
             isClickable = true
@@ -764,23 +844,30 @@ internal fun MainActivity.addNewsCard(opts: HomeFlow.Options) {
             name to Feeds.cached(s.optString("url"))?.items.orEmpty().map { HomeFlow.Headline(name, it.title, it.summary, it.date, it.image) }
         }
         val list = HomeFlow.headlines(feeds, count)
-        val key = list.joinToString("|") { it.title }
-        if (key == shownKey) return
+        // Rien à montrer : les flux n'ont pas encore répondu, ou aucun n'a donné de nouvelle.
+        val note = if (list.isNotEmpty()) "" else tr(if (sources.any { Feeds.cached(it.optString("url")) == null }) "Chargement…" else "Les nouvelles ne se chargent pas pour le moment.")
+        val key = "${look.columns}/${look.imageW}/$note/" + list.joinToString("|") { it.title + it.image.orEmpty() }
+        if (key == shownKey) { for ((v, at) in ages) v.text = relativeTime(at); return }
         shownKey = key
-        rows.removeAllViews()
-        if (list.isEmpty()) { rows.addView(label(15f, Skin.mute, text = tr("Chargement…")).apply { setPadding(0, dp(6), 0, 0) }); return }
-        for (pair in list.chunked(2)) {
+        rows.removeAllViews(); ages.clear()
+        if (list.isEmpty()) { rows.addView(label(15f, Skin.mute, text = note).apply { setPadding(0, dp(6), 0, 0) }); return }
+        for (line in list.chunked(look.columns)) {
             val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            pair.forEachIndexed { k, h -> r.addView(tile(h), LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { if (k > 0) marginStart = dp(12) }) }
-            if (pair.size == 1) r.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f).apply { marginStart = dp(12) })
+            line.forEachIndexed { k, h -> r.addView(tile(h), LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { if (k > 0) marginStart = dp(12) }) }
+            if (line.size < look.columns) r.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f).apply { marginStart = dp(12) })
             rows.addView(r, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         }
     }
+    rows.addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ ->
+        val now = HomeFlow.newsLook(((r - l) / resources.displayMetrics.density).toInt())
+        if (r > l && now != look) { look = now; rows.post { if (card.parent != null) fill() } }
+    }
     // Flux relus au besoin (gardés 20 min) ; la carte se remplit à leur arrivée, si elle est encore à l'écran.
+    val asked = HashSet<String>()
     val refresh = {
         for (s in sources) {
             val url = s.optString("url"); val c = Feeds.cached(url)
-            if (c == null || System.currentTimeMillis() - c.at > 20 * 60_000L) Feeds.load(url) { if (card.parent != null) fill() }
+            if ((c == null || System.currentTimeMillis() - c.at > 20 * 60_000L) && asked.add(url)) Feeds.load(url) { asked.remove(url); if (card.isAttachedToWindow) fill() }
         }
         fill()
     }
@@ -801,7 +888,7 @@ private fun infoTint(c: Present.Chip): Int = c.color ?: c.iconTint ?: when (c.ki
 }
 
 /**
- * Pastille de la ligne d'information : un pictogramme dans un rond teinté, puis le texte. Plus calme qu'une carte
+ * Pastille discrète : un pictogramme dans un rond teinté, puis le texte. Plus calme qu'une carte
  * « À voir maintenant » (pas de bordure, fond à peine visible), mais lisible d'un coup d'œil.
  */
 private fun MainActivity.infoPill(c: Present.Chip, onTap: () -> Unit): View = LinearLayout(this).apply {
@@ -833,35 +920,38 @@ internal fun MainActivity.previewHome(moment: String): Boolean {
 internal fun momentName(m: HomeFlow.Moment?): String = m?.name?.takeIf { it.isNotEmpty() } ?: tr(when (m?.id) { HomeFlow.MORNING -> "Matin"; HomeFlow.EVENING -> "Soir"; else -> "Journée" })
 
 /**
- * Montre ou masque le cadre d'une carte sous condition. La première fois, tout de suite ; ensuite jamais sous le doigt :
- * une carte qui apparaît déplace celles du dessous, on attend trois secondes sans toucher (le prochain passage s'en charge).
+ * Montre ou masque une carte (ou son cadre). La première fois, tout de suite ; ensuite jamais sous le doigt : une carte qui
+ * apparaît déplace celles du dessous, on attend trois secondes sans toucher.
  */
 internal fun MainActivity.showCard(box: View, shown: Boolean) {
     val want = if (shown) View.VISIBLE else View.GONE
-    if (box.visibility == want && box.tag != null) return
-    if (box.tag != null && SystemClock.uptimeMillis() - lastTouch < 3_000) return
+    if (box.tag != null && box.visibility == want) return
+    if (box.tag != null && SystemClock.uptimeMillis() - lastTouch < 3_000) {
+        handler.removeCallbacks(priorityLater); handler.postDelayed(priorityLater, 3_200)
+        return
+    }
     box.tag = true
     box.visibility = want
+    // Les vignettes d'une carte qui paraît n'ont pas été chargées pendant qu'elle était masquée.
+    if (shown && cameraTiles.isNotEmpty()) handler.post { refreshSnapshots() }
 }
 
 /** La condition [cond] de la carte [card] est-elle remplie en ce moment ? Sans condition : toujours. */
 internal fun MainActivity.cardShown(card: String, cond: String): Boolean {
     if (cond.isEmpty()) return true
     val st = app.ha.states; val now = System.currentTimeMillis()
-    val presence = setOf("motion", "occupancy", "presence")
     // Un capteur compte quand il est actif, et encore cinq minutes après.
     fun sensed(rooms: List<Room>) = rooms.any { r -> r.entities.any { re ->
-        st[re.id]?.let { e -> e.domain == "binary_sensor" && e.attrs.str("device_class") in presence && (e.state == "on" || e.state == "off" && HomeFlow.recent(e.changed, now)) } == true } }
+        st[re.id]?.let { e -> HomeCards.isPresence(e) && (e.state == "on" || e.state == "off" && HomeFlow.recent(e.changed, now)) } == true } }
     val room = cfg.rooms.firstOrNull { it.id == card.removePrefix("room:") }
     return when (cond) {
         // Les capteurs de mouvement des pièces où se trouvent les caméras de la carte.
-        "motion" -> (if (card == "cameras") cfg.homeCameras else listOf(card.removePrefix("camera:"))).let { cams -> sensed(cfg.rooms.filter { r -> cams.any { r.find(it) != null } }) }
+        "motion" -> sensed(HomeCards.cameraRooms(cfg, card))
         "bell" -> HomeFlow.recent(app.lastRingAt, now)
         "events" -> events?.let { HomeFlow.within(it, 1, now) { ev -> ev.start.time }.isNotEmpty() } ?: false
-        "todo" -> HomeCare.night(homeRoom(), st).fixable
+        "todo" -> HomeCare.night(homeRoom(), st).let { it.fixable || it.mute.isNotEmpty() }
         "peak" -> Dial.inPeak(peaks.map { it.start to it.end }, now)
-        "power" -> cfg.energySensors.asSequence().mapNotNull { st[it] }.firstOrNull { it.attrs.str("device_class") == "power" }
-            ?.let { Dial.kilowatts(it.state.toDoubleOrNull(), it.attrs.str("unit_of_measurement")) }?.let { it > (cfg.peakPowerLimit.takeIf { l -> l > 0 } ?: 50) / 10.0 } ?: false
+        "power" -> HomeCards.power(cfg, st)?.let { Dial.kilowatts(it.state.toDoubleOrNull(), it.attrs.str("unit_of_measurement")) }?.let { it > (cfg.peakPowerLimit.takeIf { l -> l > 0 } ?: 50) / 10.0 } ?: false
         "alert" -> HomeExtras.weatherChips(cfg.weatherAlerts, st).any { it.level >= 1 }
         "light" -> room?.entities?.any { Present.domain(it.id) == "light" && st[it.id]?.state == "on" } ?: false
         "presence" -> room?.let { sensed(listOf(it)) } ?: false

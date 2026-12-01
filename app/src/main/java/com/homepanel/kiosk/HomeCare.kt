@@ -94,24 +94,68 @@ object HomeCare {
         else -> (depart.isNotEmpty() && id == depart) || isNightShortcut(night, id, name)
     }
 
-    /** Ce qu'il reste à régler avant la nuit : lumières allumées, serrures déverrouillées, portes et fenêtres ouvertes. */
-    class Night(val lights: List<RoomEntity>, val locks: List<RoomEntity>, val openings: List<RoomEntity>) {
-        val clear get() = lights.isEmpty() && locks.isEmpty() && openings.isEmpty()
-        val fixable get() = lights.isNotEmpty() || locks.isNotEmpty()
+    /**
+     * Une serrure passe souvent par un état inconnu pendant une vingtaine de secondes après une manœuvre. Avant ce délai elle
+     * n'est donc ni « verrouillée » ni « sans réponse » : on attend.
+     */
+    const val SETTLE_MS = 60_000L
+
+    /** Une serrure qui n'a pas confirmé son état : elle ne répond pas, ou elle est en train de se verrouiller. */
+    fun unconfirmed(e: EntityState) = e.domain == "lock" && (e.silent || e.state == "locking")
+
+    /** Cet appareil vient-il tout juste de se taire, ou de bouger ? (Moment inconnu : un appareil muet compte comme muet.) */
+    fun settling(e: EntityState, now: Long): Boolean = when {
+        !e.silent && !unconfirmed(e) -> false
+        e.changed > 0L -> now - e.changed < SETTLE_MS
+        else -> !e.silent
     }
 
-    fun night(room: Room, states: Map<String, EntityState>): Night {
+    /** Dernier état connu d'une serrure qui ne répond plus : « dernier état connu : déverrouillée » ; "" si on l'ignore. */
+    fun lastKnown(e: EntityState?): String {
+        val last = when (e?.known) { "unlocked", "unlocking", "open", "opening" -> tr("déverrouillée"); "locked", "locking" -> tr("verrouillée"); "jammed" -> tr("bloquée"); else -> return "" }
+        return tr("dernier état connu :") + " " + last
+    }
+
+    /** Ce qu'on sait d'une serrure muette : « Vérification en cours… » si elle vient de bouger, sinon « Sans réponse · dernier état connu : déverrouillée ». */
+    fun muteText(e: EntityState?, now: Long = System.currentTimeMillis()): String = if (e != null && settling(e, now)) tr("Vérification en cours…") else listOf(tr("Sans réponse"), lastKnown(e)).filter { it.isNotEmpty() }.joinToString(" · ")
+
+    /**
+     * Ce qu'il reste à régler avant la nuit : lumières allumées, serrures déverrouillées, portes et fenêtres ouvertes. Et ce
+     * qu'on ne peut pas affirmer : les serrures qui ne répondent pas ([mute]), celles qui viennent de bouger ([settling]) et
+     * les portes et fenêtres dont le capteur ne répond pas ([blind]). Un appareil muet ne compte jamais comme « en ordre ».
+     */
+    class Night(val lights: List<RoomEntity>, val locks: List<RoomEntity>, val openings: List<RoomEntity>,
+                val mute: List<RoomEntity> = emptyList(), val settling: List<RoomEntity> = emptyList(), val blind: List<RoomEntity> = emptyList()) {
+        /** Rien à régler, et toutes les serrures l'ont confirmé. */
+        val clear get() = calm && mute.isEmpty() && settling.isEmpty()
+        /** Rien d'allumé, de déverrouillé ni d'ouvert, d'après ce qui répond. */
+        val calm get() = lights.isEmpty() && locks.isEmpty() && openings.isEmpty()
+        val fixable get() = lights.isNotEmpty() || locks.isNotEmpty()
+        /** Toutes les serrures répondent, et aucune n'est déverrouillée. */
+        val locked get() = locks.isEmpty() && mute.isEmpty() && settling.isEmpty()
+        /** Toutes les portes et fenêtres répondent, et aucune n'est ouverte. */
+        val closed get() = openings.isEmpty() && blind.isEmpty()
+    }
+
+    fun night(room: Room, states: Map<String, EntityState>, now: Long = System.currentTimeMillis()): Night {
         val lights = ArrayList<RoomEntity>(); val locks = ArrayList<RoomEntity>(); val open = ArrayList<RoomEntity>()
+        val mute = ArrayList<RoomEntity>(); val settling = ArrayList<RoomEntity>(); val blind = ArrayList<RoomEntity>()
         for (re in room.entities) {
             val e = states[re.id] ?: continue
-            if (e.state == "unavailable" || e.state == "unknown") continue
-            when (Present.chipKind(re.id, e)) {
+            val kind = Present.chipKind(re.id, e)
+            if (unconfirmed(e)) { if (settling(e, now)) settling.add(re) else mute.add(re); continue }
+            if (e.silent) {
+                // Une lumière injoignable est le plus souvent coupée à l'interrupteur : elle ne compte pas.
+                if (kind == "door" || kind == "window") blind.add(re)
+                continue
+            }
+            when (kind) {
                 "light" -> if (e.state == "on") lights.add(re)
                 "lock" -> if (Present.bulkNeeded(re.id, e)) locks.add(re)
-                "door", "window" -> if (e.state == "on") open.add(re)
+                "door", "window" -> if (Present.active(e)) open.add(re)
             }
         }
-        return Night(lights, locks, open)
+        return Night(lights, locks, open, mute, settling, blind)
     }
 }
 
@@ -180,14 +224,16 @@ internal fun MainActivity.cleanTouch(ev: MotionEvent) {
 internal fun MainActivity.addBirthdayBanner() {
     birthdayBox = null
     if (!cfg.shows("birthdays")) return
-    birthdayBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }.also { content.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
+    birthdayBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }.also { content.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { if (priorityHome) topMargin = dp(10) }) }
     updateBirthdayBanner()
 }
 
 internal fun MainActivity.updateBirthdayBanner() {
     val box = birthdayBox ?: return
     box.removeAllViews()
-    for (title in birthdays.take(3)) {
+    // Sans anniversaire, la carte n'occupe aucune place (et laisse la sienne à ses voisines, dans l'accueil par priorité).
+    box.visibility = if (birthdays.isEmpty()) View.GONE else View.VISIBLE
+    birthdays.take(3).forEachIndexed { i, title ->
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             background = if (Skin.gauges) Skin.chip(this@updateBirthdayBanner, 1).first else roundRect(0xFFFBEAF0.toInt(), dpf(16))
@@ -196,7 +242,8 @@ internal fun MainActivity.updateBirthdayBanner() {
         val ink = if (Skin.gauges) Skin.accent else 0xFF4B1528.toInt()
         row.addView(label(24f, ink, text = "🎂"), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(12) })
         row.addView(label(19f, ink, true, HomeCare.birthdayText(title)))
-        box.addView(row, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(4); bottomMargin = dp(10) })
+        // Accueil par priorité : l'écart entre les cartes est celui des cartes voisines.
+        box.addView(row, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { if (priorityHome) topMargin = dp(if (i > 0) 10 else 0) else { topMargin = dp(4); bottomMargin = dp(10) } })
     }
 }
 
@@ -245,8 +292,10 @@ class CountdownRing(ctx: android.content.Context) : View(ctx) {
 
 /**
  * Fenêtre de vérification après un raccourci : ce qui reste allumé, déverrouillé ou ouvert, pièce par pièce.
- * Ce que la tablette peut régler a son bouton ; une porte ou une fenêtre ouverte est dite « à fermer à la main ».
+ * Ce que la tablette peut régler a son bouton ; une porte ou une fenêtre ouverte est dite « à fermer à la main » (sauf une
+ * porte de garage ou un portail motorisés).
  * Ce qui se règle pendant que la fenêtre est ouverte passe au vert ; quand plus rien ne reste, « La maison est prête ».
+ * Une serrure qui ne répond pas reste dans la liste, « à vérifier sur place » : jamais en vert, et la maison n'est pas « prête ».
  * Sans toucher, elle se referme après [HomeCare.SUMMARY_SECONDS] secondes (anneau en haut à droite).
  */
 internal fun MainActivity.showNightSummary(title: String = "") {
@@ -334,13 +383,28 @@ internal fun MainActivity.showNightSummary(title: String = "") {
     /** Rappel de ce qui est réglé, compté d'après la liste verte du moment (une lumière rallumée n'y est plus). */
     fun doneSummary() = HomeCare.doneText(done.keys.count { seen[it] == "light" }, done.keys.count { seen[it] == "lock" }, done.keys.count { seen[it] == "open" })
     val closeSoon = Runnable { if (d.isShowing) d.dismiss() }
+    /** Serrures muettes au dernier dessin : le passage de « vérification » à « sans réponse » ne vient d'aucun changement d'état. */
+    var muteKey = ""
+    fun muteNow(n: HomeCare.Night) = n.mute.joinToString { it.id } + "/" + n.settling.joinToString { it.id }
     fun build() {
         rows.removeAllViews()
+        if (!app.ha.reachable) {
+            // Sans Home Assistant, on ne sait rien de l'état présent : on ne l'affirme pas.
+            subtitle.text = tr("Home Assistant ne répond pas")
+            rows.addView(label(16f, Skin.fg(0xCC), text = tr("Rien n'a pu être vérifié : la tablette ne joint pas Home Assistant.")).apply { setPadding(dp(4), dp(14), dp(4), dp(8)) })
+            buttons.visibility = View.VISIBLE; fix.visibility = View.GONE
+            handler.removeCallbacks(closeSoon)
+            return
+        }
         val n = HomeCare.night(homeRoom(), app.ha.states)
+        muteKey = muteNow(n)
         val now = HashSet<String>()
         for (re in n.lights) { now.add(re.id); seen[re.id] = "light" }
         for (re in n.locks) { now.add(re.id); seen[re.id] = "lock" }
         for (re in n.openings) { now.add(re.id); seen[re.id] = "open" }
+        // Une serrure muette n'est pas « réglée », et une porte dont le capteur ne répond plus n'est pas « fermée ».
+        for (re in n.mute + n.settling) { now.add(re.id); seen[re.id] = "lock" }
+        for (re in n.blind) if (re.id in seen) now.add(re.id)
         for ((id, kind) in seen) if (id !in now && id !in done) {
             val re = roomOf[id]?.find(id) ?: RoomEntity(id)
             val room = roomOf[id]?.name.orEmpty()
@@ -348,7 +412,7 @@ internal fun MainActivity.showNightSummary(title: String = "") {
         }
         // Ce qui redevient à régler (une lumière rallumée) quitte la liste verte.
         for (id in now) done.remove(id)
-        val open = n.lights.size + n.locks.size + n.openings.size
+        val open = n.lights.size + n.locks.size + n.openings.size + n.mute.size + n.settling.size
         subtitle.text = HomeCare.summaryHeader(open, done.size)
         val fixable = n.lights.size + n.locks.size
         fix.visibility = if (fixable > 0) View.VISIBLE else View.GONE
@@ -367,6 +431,7 @@ internal fun MainActivity.showNightSummary(title: String = "") {
                     LinearLayout.LayoutParams(dp(92), dp(92)))
                 addView(label(22f, Skin.ink, true, tr("La maison est prête")).apply { gravity = Gravity.CENTER; setPadding(0, dp(16), 0, dp(4)) })
                 addView(label(15f, Skin.mute, text = tr("Rien d'allumé, d'ouvert ni de déverrouillé")).apply { gravity = Gravity.CENTER })
+                if (n.blind.isNotEmpty()) addView(label(14f, 0xFFFF9F0A.toInt(), text = tr("Sans réponse :") + " " + n.blind.joinToString(", ") { nameOf(it) }).apply { gravity = Gravity.CENTER; setPadding(dp(20), dp(8), dp(20), 0) })
                 doneSummary().takeIf { it.isNotEmpty() }?.let { t ->
                     addView(label(14f, Skin.fg(0xCC), text = t).apply { gravity = Gravity.CENTER; background = roundRect(Skin.fg(0x14), dpf(14)); setPadding(dp(14), dp(7), dp(14), dp(7)) },
                         LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(16) })
@@ -380,6 +445,8 @@ internal fun MainActivity.showNightSummary(title: String = "") {
         // Pièce par pièce, dans l'ordre des pièces de la tablette.
         val byRoom = LinkedHashMap<String, Triple<ArrayList<RoomEntity>, ArrayList<RoomEntity>, ArrayList<RoomEntity>>>()
         fun bucket(re: RoomEntity) = byRoom.getOrPut(roomOf[re.id]?.name ?: tr("Maison")) { Triple(ArrayList(), ArrayList(), ArrayList()) }
+        val mutes = LinkedHashMap<String, ArrayList<RoomEntity>>()
+        for (r in cfg.rooms) for (e in r.entities) if (roomOf[e.id] === r && (n.mute + n.settling).any { it.id == e.id }) { bucket(e); mutes.getOrPut(r.name) { ArrayList() }.add(e) }
         for (r in cfg.rooms) for (e in r.entities) when {
             n.lights.any { it.id == e.id } && roomOf[e.id] === r -> bucket(e).first.add(e)
             n.locks.any { it.id == e.id } && roomOf[e.id] === r -> bucket(e).second.add(e)
@@ -393,7 +460,17 @@ internal fun MainActivity.showNightSummary(title: String = "") {
                 for (re in lights) Present.bulkOff(app.ha, re.id, app.ha.states[re.id])
             }
             for (re in locks) card(R.drawable.ic_lock_open, 0xFFFF9F0A.toInt(), nameOf(re), tr("Déverrouillée"), Skin.mute, tr("Verrouiller")) { Present.bulkOff(app.ha, re.id, app.ha.states[re.id]) }
-            for (re in openings) card(Present.icon(re.id, app.ha.states[re.id]), HomeCare.RED, nameOf(re), tr("Ouverte") + " · " + tr("à fermer à la main"), HomeCare.RED, null, null)
+            for (re in mutes[room].orEmpty()) {
+                val wait = n.settling.any { it.id == re.id }
+                card(R.drawable.ic_lock_open, 0xFFFF9F0A.toInt(), nameOf(re), HomeCare.muteText(app.ha.states[re.id]) + if (wait) "" else " · " + tr("à vérifier sur place"),
+                    if (wait) Skin.mute else HomeCare.RED, null, null)
+            }
+            for (re in openings) {
+                val e = app.ha.states[re.id]
+                // Une porte de garage ou un portail se ferme d'ici, un à la fois (jamais avec « Tout régler ») ; le reste, à la main.
+                if (Present.isGate(e) && Present.coverCan(e, 2)) card(Present.icon(re.id, e), HomeCare.RED, nameOf(re), if (e?.state == "open") tr("Ouverte") else Present.status(e), HomeCare.RED, tr("Fermer")) { app.ha.callService("cover", "close_cover", re.id) }
+                else card(Present.icon(re.id, e), HomeCare.RED, nameOf(re), tr("Ouverte") + " · " + tr("à fermer à la main"), HomeCare.RED, null, null)
+            }
         }
         // Jusqu'à trois lignes vertes, une par appareil réglé ; au-delà, une seule ligne qui les résume.
         if (done.isNotEmpty()) {
@@ -410,6 +487,7 @@ internal fun MainActivity.showNightSummary(title: String = "") {
             if (!d.isShowing) return
             if (left <= 0) { d.dismiss(); return }
             ring.set(left, HomeCare.SUMMARY_SECONDS)
+            if (app.ha.reachable && muteNow(HomeCare.night(homeRoom(), app.ha.states)) != muteKey) build()
             left--
             handler.postDelayed(this, 1000)
         }

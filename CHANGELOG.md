@@ -2,12 +2,72 @@
 
 TileHouse uses calendar versioning: `YEAR.MONTH.N`.
 
+## 2026.11.20
+
+A full review of the app, the settings page and the documentation.
+
+**The house**
+
+- **A lock that does not answer is never said to be locked.** The radar, the check window (*The house is ready*) and the *All is well* line used to count an unknown lock as locked. They now affirm it only when every lock has confirmed. A lock that has just been operated gets a minute (*Checking…*), because many go silent for some twenty seconds; after that it is *Not responding*, with its last known state, to check in person. Doors and windows whose sensor does not answer are no longer said to be closed, and without Home Assistant nothing is affirmed.
+- **The radar counts what the chips count.** Unticked devices are left out, and so is what you set as *normally on / open*; a device placed in two rooms counts once.
+- **An unknown state is said to be unknown.** On its tile, a lock read *unknown*, a door *Closed*, a leak sensor *Dry* and a smoke detector *OK* when Home Assistant did not know their state. They read *Unknown state* (*Not responding* for a lock), greyed out; tapping such a blind opens its window instead of moving it.
+- **A silent detector does not stop an alarm.** A smoke, carbon monoxide or leak detector that stopped answering during its alarm (burnt, unplugged, Home Assistant restarting) silenced the siren. It goes on, and the screen says *the detector no longer responds*.
+- **Garage doors and gates count as doors**: in the chips, the cards, the radar and the check window. One left open alerts, and its line has a *Close* button (never *Open*).
+- **Timers survive a restart** of the app or of the tablet. One that ended meanwhile rings if it was less than ten minutes ago; otherwise a notification says so.
+- **"No smoke" is gone for good.** It was still on the classic home screen. The chip appears only when a detector is in alarm (Cockpit keeps its lamp).
+- **A flipped chip opens the right list.** With *normally on / open*, the window of *2 blinds closed* listed the open ones; it now lists what the chip counts, without a *Close all* button.
+
+**Tokens and passwords**
+
+- **The first PIN is chosen on the tablet** (⋮ → settings → *Access*): until then, any device on the Wi‑Fi could set one. The web page can change it afterwards.
+- **Without a PIN, tokens and passwords stay on the tablet.** They are no longer exported, and changing the address of Home Assistant, MQTT, Immich or Music Assistant to another machine asks for its token or password again, so a saved one is never sent elsewhere. Restoring a backup follows the same rule.
+- In demo mode, the page no longer shows the real playback log, and saving the Immich or Music Assistant section no longer erases the real address.
+
+**Speed**
+
+- **The radar uses about a third of the processor it used to** (from 68 % to 25 % of one core on a Galaxy Tab A 2016): every update of the time started one more animation on top of the others. The dashboard under a screen saver is no longer drawn.
+- **The live view of a camera starts up to two seconds sooner**, and no longer asks Home Assistant for a stream the camera does not offer.
+
+**Home screen by priority**
+
+- Weather and calendar on two separate cards both stay up to date (the first one froze).
+- The same device on several cards works everywhere: each card follows its state.
+- The buttons of a card act on what is on screen at the moment of the tap, not on the list of when it was drawn.
+- Smoke, waste collection and electricity no longer have a delay: with one, their card never showed.
+- News: readable in half and third width (one column, smaller image), ages that move on, and no more endless *Loading…*.
+- No more gaps: a card without a birthday, or a column that hides itself, leaves its place; cards are evenly spaced, and the *Needs attention* cards have the same height.
+- *Now playing* and *Electricity* no longer appear under a finger, and the *Preview* banner always goes away.
+- With the Cockpit skin, the unlit lamps are no longer listed as quiet chips.
+
+**Posters**
+
+- **Right titles, both ways.** One-word series and *Series: episode* are found; *œ*, *&*, Roman numerals, a year in brackets and other alphabets compare properly; a sequel is no longer taken for the first film, nor a game's competition for a series.
+- **Channel logos.** Five channels had a broken logo. A channel without a logo now shows a plate with its name, and the name typed under *TV channels* can bring the logo.
+- **The log notes every title** played in your rooms when it starts (it used to keep only those whose poster was on screen), with a thumbnail, and *Search for the poster* right there. A search that found nothing is tried again after six hours.
+
+**Settings page**
+
+- **On a phone**: no more sideways scrolling, down to 320 px; the times of day wrap; a card's arrows, size and *Adjust* share a line; buttons are big enough for a finger; long names wrap; the title of a *This morning* source is readable.
+- **Home by priority in three cards** instead of one very long one; the doors and windows are folded.
+- *Back to the original settings* asks for a confirmation.
+- A card whose room or device was deleted no longer stays in the list, invisible and blocking the arrows.
+- A condition your house cannot meet is greyed out with what is missing, and a card with nothing to show says why.
+- What you are typing is no longer lost when the tablet gets new devices.
+- Clearer names: *Appearance → Navigation* (*Rooms on the home screen* / *Rooms on the left of the screen*, formerly *Layout*), *Quiet chip* (formerly *Information line*), *Now playing* for the card as for the rest.
+- Better contrast, dark scroll bars and time pickers; the search no longer offers hidden cards, and opens a long card by its title.
+
+**Accessibility of the settings page**: every field and button has a name, the headings follow one another, and the small targets are larger.
+
+**English**: messages of the settings page and of the tablet (MQTT, posters, updates) that stayed in French, words translated two different ways (a switch read *Disabled* instead of *Off*), French spacing before colons, *25 min left* instead of *left 25 min*, and tab names cut on the tablet (*Appearan…*).
+
+**For contributors**: every text is checked for a translation by a test; tests for devices that do not answer; invented names and titles in the tests and the documentation; screenshots retaken, in English; GitHub Actions brought up to date.
+
 ## 2026.11.19
 
 - **Home by priority: your own times of day.** Morning, day and evening become a list you manage: add one (*Back from school*, *Weekend morning*), rename it, remove it — up to twelve. Each starts at a time to the minute and applies every day, on weekdays or at the weekend; outside its days it is ignored and the previous one goes on. Nothing changes until you add one.
 - **Home by priority: cards on condition.** In *Adjust*, a card can show *Always* or only in one case: the cameras on motion or when someone rings, the calendar if an event is left today, *For the night* if something is left to turn off or lock, electricity during a peak or above the red-zone threshold, the weather on an alert, a room when a light is on or someone is there. A hidden card gives its place to its neighbours, and never moves under a finger.
-- **Act from a card.** The card of an unlocked lock has a *Lock* button; the card of the lights, *Turn off* or *Turn everything off*. Never a button to unlock.
-- **"All is well" says why.** The green line adds what was checked: *Locks locked · Doors and windows closed · Lights off*.
+- **Act from a card.** The card of an unlocked lock has a *Lock* button; the card of the lights, *Turn off* or *Turn all off*. Never a button to unlock.
+- **"All is well" says why.** The green line adds what was checked: *Locks secured · Doors and windows closed · Lights off*.
 - **Rows that fill.** The last card of an incomplete row stretches (a third followed by a half no longer leaves a gap), and a card that hides itself leaves its place.
 - **Reorder with arrows.** Each card of the settings has ▲▼ next to its handle: dragging does not work on a touch screen.
 - **Preview stays awake.** The tablet no longer goes to sleep during the two minutes of a preview.
@@ -28,13 +88,13 @@ TileHouse uses calendar versioning: `YEAR.MONTH.N`.
 - **Information chips, redone.** On the home screen by priority, the information line became a row of quiet chips: one per subject, with its icon in a coloured dot, each with its own tap. *No smoke* is no longer shown.
 - **Normal state of the chips.** For lights, doors, windows and blinds, choose *normally off / closed* or *normally on / open* (*Home → Whole-house overview*). A chip disappears when everything is normal and only reports the exceptions (*2 blinds closed*). Applies to every chip, on both home screens and in rooms.
 - **Settings page reorganised.** Everything about the home screen is now under *Home*, in five groups (Layout, Cards, Chips, Header, Messages): the layout choice and *Home by priority* moved there from *Appearance*, and all the chips are together. The *Devices & health* section is gone: *Home health* joined the chips and *Tracked appliances* moved to *Tools & media*. *Dashboard* is now *Rooms and clock*. Card titles no longer have an emoji, and the sub-menu shows the group names. No setting changed value. The `#devices` deep link no longer exists.
-- **Posters: the right programme, or none.** A search result is kept only when its title really is the one playing; a person is never kept. *Sports 30* no longer gets the poster of another show: when nothing is certain, the channel's logo is shown.
+- **Posters: the right programme, or none.** A search result is kept only when its title really is the one playing; a person is never kept. A programme no longer gets the poster of another show with a similar title: when nothing is certain, the channel's logo is shown.
 - **Posters: dubbed films and series.** With a TMDB key, a title that TMDB lists under another name is recognised through the full record — original, translated and per-country titles, Quebec's included. When several series share a title on a TV channel, the one aired by that channel wins. The log says how a title was recognised.
 - **Fixed: devices missing from the settings page.** A page loaded while the tablet was restarting listed no doors, windows or smoke detectors under *Devices that count* and *Doors and windows that alert*. The page now completes those lists as soon as the tablet has the states.
 
 ## 2026.11.17
 
-- **Home screen by priority (optional).** A new choice under *Appearance → Home*: instead of a wall of chips all at the same level, a *Needs attention* area shows at most three cards for what needs an action or a check (an open door or window, a lock that is unlocked or not answering, smoke, a leak, low batteries, an electricity peak, your orange or red custom chips), most serious first; a tap opens the same list as the chip did. When there is nothing, a green *All is well* line. Everything else (lights on, blinds, power…) fits on one discreet line. The cards follow the day: weather and calendar first in the morning (5 to 10 a.m.), and in the evening (from 7 p.m.) a *For the night* card with what is still on, your bedtime shortcut and *Turn everything off*, then the cameras. A box keeps the order fixed. The classic home screen stays the default.
+- **Home screen by priority (optional).** A new choice under *Appearance → Home*: instead of a wall of chips all at the same level, a *Needs attention* area shows at most three cards for what needs an action or a check (an open door or window, a lock that is unlocked or not answering, smoke, a leak, low batteries, an electricity peak, your orange or red custom chips), most serious first; a tap opens the same list as the chip did. When there is nothing, a green *All is well* line. Everything else (lights on, blinds, power…) fits on one discreet line. The cards follow the day: weather and calendar first in the morning (5 to 10 a.m.), and in the evening (from 7 p.m.) a *For the night* card with what is still on, your bedtime shortcut and *Turn all off*, then the cameras. A box keeps the order fixed. The classic home screen stays the default.
 - **Home by priority: you choose what shows, and when.** When *By priority* is on, a new card *Home by priority* appears on the web page (and in the *Appearance* sub-menu): for each time of day (morning, day, evening) pick the hour it starts and the cards to show, and drag them into order. *Report an open door or window* sets how long one must stay open before it becomes a *Needs attention* card (5 minutes by default), so the fridge you just opened is not an alert; the card then says since when (*for 40 min*). And each door and window has its own *alert* switch: to start with, windows and the doors that lead outside (entrance, garage, patio…) alert, while a bathroom door, a fridge or a cupboard stays on the information line.
 - **Duplicated device names tidied.** When Home Assistant puts the device's name in front of the sensor's (*Fridge Door of the fridge*), the repeated words are dropped (*Door of the fridge*), everywhere in the app.
 - **The check window, redone.** A header says how many things are left and how many were settled; items are grouped by room, with the names of the lights; what the tablet cannot do is said plainly (*Open · close it by hand*, in red); an item that gets settled turns green and stays on screen; *Fix everything* says how many actions it will take; and when nothing is left, a closing screen says *The house is ready* with what was done.
@@ -228,7 +288,7 @@ TileHouse uses calendar versioning: `YEAR.MONTH.N`.
 - Notification center: every notification shows for at most 30 s (configurable, 10 s–5 min; shorter if the automation asks). One not confirmed with **OK** stays unread: a bell with a red counter appears next to the time. Tapping the bell opens the list of unread notifications (newest first, with icon, title, message and time). Open one to read it (it is then marked as read), select several (or long-press) and mark them as read, or mark all as read. Unread notifications survive restarts and updates (50 at most).
 - New Home Assistant entities: sensor "Unread notifications" and number "Notification duration".
 - An emoji the tablet cannot draw (too recent for Android 8) is replaced by 💬 instead of an empty box.
-- Notification tags: a notification with the same `tag` replaces the previous one, and the message `clear_notification` with that tag removes it from the tablet (like on phones), e.g. when Léon is back on his base.
+- Notification tags: a notification with the same `tag` replaces the previous one, and the message `clear_notification` with that tag removes it from the tablet (like on phones), e.g. when the vacuum is back on its base.
 - Quiet hours (default 22:00–07:00): no notification sound except red alerts, and the screen saver turns black. Switch "Quiet hours" in Home Assistant.
 - Kitchen timers: timer button next to the time, quick durations (1 min to 1 h) or a custom one, several timers at once with +1 min, pause and cancel; the remaining time shows in the header; when one ends, an alarm rings (up to 2 min) with a large card until OK.
 - Collection chips on the home screen: "Recycling tomorrow / today" (blue bin) and "Garbage tomorrow / today" (green bin), from a calendar and a keyword chosen for each on the web page (Home tab).

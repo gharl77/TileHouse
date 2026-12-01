@@ -158,13 +158,15 @@ class WebServer(private val app: App) {
 
         return when ("$method $path") {
             "GET /api/state" -> ok(onMain { state() })
-            "POST /api/connection" -> ok(onMain {
+            "POST /api/connection" -> refuseLeak(req) ?: ok(onMain {
                 val cfg = app.config
                 var u = req.str("url").trim().trimEnd('/')
                 if (u.isNotEmpty() && !u.startsWith("http://") && !u.startsWith("https://")) u = "http://$u"
                 val t = req.str("token").trim()
-                if (u.isNotEmpty()) cfg.url = u
+                if (cfg.pin.isEmpty() && Guard.moves(cfg.url, u, saved = true, given = false)) cfg.keepAddresses()
+                // Le jeton d'abord : jamais l'ancien jeton avec la nouvelle adresse.
                 if (t.isNotEmpty()) cfg.token = t
+                if (u.isNotEmpty()) cfg.url = u
                 app.catalog = null
                 if (cfg.demo) cfg.demo = false // se connecter pour de vrai quitte la démo
                 if (cfg.isConfigured || app.ha.demo) app.ha.configure(cfg.url, cfg.token)
@@ -207,7 +209,7 @@ class WebServer(private val app: App) {
                 state()
             })
             }
-            "POST /api/settings" -> ok(onMain {
+            "POST /api/settings" -> (if (app.config.demo) null else refuseLeak(req)) ?: refuseFirstPin(req) ?: ok(onMain {
                 val cfg = app.config
                 // Arrière-plan : un thème OU un fond d'écran. Choisir l'un retire l'autre.
                 when (req.str("background")) { "theme" -> cfg.chooseTheme(); "wallpaper" -> cfg.chooseWallpaper() }
@@ -249,10 +251,14 @@ class WebServer(private val app: App) {
                 if (req.has("quietEnd")) cfg.quietEnd = req.optInt("quietEnd", 420)
                 if (req.has("photoSource")) { cfg.photoSource = req.str("photoSource"); cfg.photoSourceName = req.str("photoSourceName") }
                 if (req.has("photoSeconds")) cfg.photoSeconds = req.optInt("photoSeconds", 30)
-                if (req.has("immichUrl")) cfg.immichUrl = req.str("immichUrl")
-                if (req.has("musicUrl")) cfg.musicUrl = req.str("musicUrl")
-                if (req.str("musicToken").isNotBlank()) cfg.musicToken = req.str("musicToken")
-                if (req.str("immichKey").isNotBlank()) cfg.immichKey = req.str("immichKey")
+                // En démo, la page montre des adresses vides : on ne les enregistre pas par-dessus les vraies. Les clés d'abord :
+                // jamais l'ancienne clé avec la nouvelle adresse.
+                if (!cfg.demo) {
+                    if (req.str("musicToken").isNotBlank()) cfg.musicToken = req.str("musicToken")
+                    if (req.str("immichKey").isNotBlank()) cfg.immichKey = req.str("immichKey")
+                    if (req.has("immichUrl")) cfg.immichUrl = req.str("immichUrl")
+                    if (req.has("musicUrl")) cfg.musicUrl = req.str("musicUrl")
+                }
                 if (req.has("recycleCalendar")) cfg.recycleCalendar = req.str("recycleCalendar")
                 if (req.has("wasteCalendar")) cfg.wasteCalendar = req.str("wasteCalendar")
                 if (req.has("recycleKeyword")) cfg.recycleKeyword = req.str("recycleKeyword")
@@ -276,7 +282,6 @@ class WebServer(private val app: App) {
                 if (!cfg.demo) req.optJSONArray("summaryHidden")?.let { a -> cfg.summaryHidden = (0 until a.length()).map { a.getString(it) } }
                 if (!cfg.demo) req.optJSONArray("summaryShown")?.let { a -> cfg.summaryShown = (0 until a.length()).map { a.getString(it) } }
                 if (!cfg.demo) req.optJSONArray("nowPlayingShown")?.let { a -> cfg.nowPlayingShown = (0 until a.length()).map { a.getString(it) } }
-                if (req.has("nowPlayingPause")) cfg.nowPlayingPause = req.optInt("nowPlayingPause", 10)
                 if (!cfg.demo) req.optJSONArray("nowPlayingHidden")?.let { a -> cfg.nowPlayingHidden = (0 until a.length()).map { a.getString(it) }.filter { it.startsWith("media_player.") } }
                 if (req.has("showNowPlaying")) cfg.showNowPlaying = req.optBoolean("showNowPlaying", true)
                 if (req.has("nowPlayingHeader")) cfg.nowPlayingHeader = req.optBoolean("nowPlayingHeader", true)
@@ -341,6 +346,9 @@ class WebServer(private val app: App) {
             })
             "POST /api/export" -> {
                 if (app.config.demo) return Reply(409, JSON, err(tr("Quittez le mode démo pour exporter votre configuration.")))
+                // Le jeton et les mots de passe ne sortent de la tablette que pour quelqu'un qui connaît le code PIN.
+                if (req.optBoolean("secrets") && app.config.pin.isEmpty())
+                    return Reply(403, JSON, err(tr("Choisissez d'abord un code PIN sur la tablette (Réglages, Accès) : sans lui, n'importe quel appareil du Wi-Fi pourrait télécharger ces accès.")))
                 ok(onMain { app.config.exportJson(req.optBoolean("secrets")) })
             }
             "POST /api/poster/test-tmdb" -> {
@@ -354,9 +362,19 @@ class WebServer(private val app: App) {
             // Refuser (ou rétablir) l'affiche trouvée pour un titre : on ne la cherchera plus, le logo de la chaîne la remplace.
             "POST /api/poster/reject" -> ok(onMain {
                 val key = req.str("search")
-                if (key.isNotBlank()) { app.config.posterRejected = if (req.optBoolean("on", true)) app.config.posterRejected + key else app.config.posterRejected - key; Posters.forget(key) }
+                if (key.isNotBlank() && !app.config.demo) { app.config.posterRejected = if (req.optBoolean("on", true)) app.config.posterRejected + key else app.config.posterRejected - key; Posters.forget(key) }
                 playLog()
             })
+            // Chercher l'affiche d'un titre du relevé, comme le ferait la tablette en l'affichant.
+            "POST /api/poster/find" -> {
+                val latch = CountDownLatch(1)
+                main.post {
+                    val line = PlayLog.find(req.str("key"))
+                    if (line == null) latch.countDown() else Posters.find(PlayLog.replay(line)) { latch.countDown() }
+                }
+                latch.await(25, TimeUnit.SECONDS)
+                ok(onMain { playLog() })
+            }
             "GET /api/backups" -> ok(backupsJson())
             "POST /api/backups/now" -> {
                 if (app.config.demo) return Reply(409, JSON, err(tr("Quittez le mode démo pour exporter votre configuration.")))
@@ -373,8 +391,8 @@ class WebServer(private val app: App) {
                 ok(onMain {
                     val cfg = app.config
                     val oldUrl = cfg.url; val oldToken = cfg.token
-                    cfg.importJson(data)
-                    if (cfg.isConfigured && (cfg.url != oldUrl || cfg.token != oldToken)) app.ha.configure(cfg.url, cfg.token)
+                    cfg.importJson(data, trusted = cfg.pin.isNotEmpty())
+                    if (cfg.url != oldUrl || cfg.token != oldToken) app.ha.configure(cfg.url, cfg.token)
                     app.ha.setEntities(cfg.allEntityIds())
                     app.mqtt.restart()
                     app.updateWebServer()
@@ -466,6 +484,14 @@ class WebServer(private val app: App) {
         }
     }
 
+    /** Sans code PIN, un jeton ou un mot de passe enregistré ne suit pas une adresse qui change de machine. */
+    private fun refuseLeak(req: JSONObject): Reply? = if (app.config.pin.isNotEmpty() || !Guard.leaks(app.config, req)) null
+        else Reply(400, JSON, err(tr("L'adresse change de machine : entrez aussi le jeton ou le mot de passe. Sans code PIN, celui qui est enregistré ne la suit pas.")))
+
+    /** Le premier code PIN se choisit sur la tablette : sinon, n'importe quel appareil du Wi-Fi pourrait en poser un. */
+    private fun refuseFirstPin(req: JSONObject): Reply? = if (!req.has("pin") || app.config.pin.isNotEmpty() || req.str("pin").none { it.isDigit() }) null
+        else Reply(403, JSON, err(tr("Le premier code PIN se choisit sur la tablette : Réglages, Accès.")))
+
     private fun checkPin(given: String?): Reply? {
         val pin = app.config.pin
         if (pin.isEmpty()) return null
@@ -538,14 +564,21 @@ class WebServer(private val app: App) {
                 .put("todoLists", JSONArray(cfg.todoLists)).put("showNowPlaying", cfg.showNowPlaying).put("nowPlayingHeader", cfg.nowPlayingHeader).put("posterSearch", cfg.posterSearch)
                 .put("fibeChannels", try { JSONObject(cfg.fibeChannels) } catch (_: Exception) { JSONObject() }).put("fibeSeen", fibeSeen())
                 .put("hasTmdbKey", cfg.tmdbKey.isNotEmpty()).put("hasYoutubeKey", cfg.youtubeKey.isNotEmpty()).put("nowPlayingHidden", JSONArray(cfg.nowPlayingHidden)).put("summaryHidden", JSONArray(cfg.summaryHidden)).put("summaryShown", JSONArray(cfg.summaryShown)).put("summaryDevices", summaryDevices())
-                .put("nowPlayingShown", JSONArray(cfg.nowPlayingShown)).put("hiddenSections", JSONArray(cfg.hiddenSections)).put("homeFavorites", JSONArray(cfg.homeFavorites)).put("homeCameras", JSONArray(cfg.homeCameras)).put("previewsOff", JSONArray(cfg.previewsOff)).put("nowPlayingPause", cfg.nowPlayingPause).put("nowPlayingAuto", JSONArray(autoHiddenPlayers())).put("energySensors", JSONArray(cfg.energySensors)).put("musicPlayers", JSONArray(cfg.musicPlayers)).put("sportSensors", JSONArray(cfg.sportSensors))
+                .put("nowPlayingShown", JSONArray(cfg.nowPlayingShown)).put("hiddenSections", JSONArray(cfg.hiddenSections)).put("homeFavorites", JSONArray(cfg.homeFavorites)).put("homeCameras", JSONArray(cfg.homeCameras)).put("previewsOff", JSONArray(cfg.previewsOff)).put("nowPlayingAuto", JSONArray(autoHiddenPlayers())).put("energySensors", JSONArray(cfg.energySensors)).put("musicPlayers", JSONArray(cfg.musicPlayers)).put("sportSensors", JSONArray(cfg.sportSensors))
                 .put("activeTheme", cfg.activeTheme)
                 .put("autoHolidays", JSONArray(cfg.autoHolidays.toList()))
                 .put("holidays", JSONArray().also { a -> for (k in Themes.AUTO_HOLIDAYS) Themes.get(k)?.let { a.put(JSONArray().put(k).put(it.emoji + "  " + it.name)) } })
                 .put("theme", cfg.theme)
                 .put("skin", cfg.skin).put("layout", cfg.layout).put("homeStyle", cfg.homeStyle).put("homeFixedOrder", cfg.homeFixedOrder).put("homePlan", HomeFlow.planJson(HomeFlow.parsePlan(cfg.homePlan))).put("homeCards", JSONArray(HomeFlow.CARDS))
                 .put("attentionRules", HomeFlow.rulesJson(HomeFlow.parseRules(cfg.attentionRules, cfg.attentionDelay))).put("homeCardOptions", try { JSONObject(cfg.homeCardOptions.ifBlank { "{}" }) } catch (_: Exception) { JSONObject() })
-                .put("roomGroups", JSONArray(HomeFlow.ROOM_GROUPS)).put("normalOn", JSONArray(cfg.normalOn)).put("normalKinds", JSONArray(Present.NORMAL_KINDS)).put("attentionDelay", cfg.attentionDelay).put("alertOn", JSONArray(cfg.alertOn)).put("alertOff", JSONArray(cfg.alertOff))
+                .put("roomGroups", JSONArray(HomeFlow.ROOM_GROUPS)).put("noDelay", JSONArray(HomeFlow.NO_DELAY.toList()))
+                // Pour chaque carte : pourquoi elle n'aurait rien à montrer, et ce qui manque à chacune de ses conditions ("" si rien).
+                .put("homeNotes", JSONObject().also { o ->
+                    val cards = (HomeFlow.CARDS + HomeFlow.parsePlan(cfg.homePlan).moments.flatMap { it.cards } + cfg.rooms.map { "room:" + it.id }).distinct()
+                    for (c in cards) o.put(c, JSONObject().put("empty", HomeCards.empty(cfg, c)).put("conds", JSONObject().also { k ->
+                        for (cond in HomeFlow.conditions(c)) k.put(cond, HomeCards.missing(cfg, app.ha.states, c, cond, app.alerts.hasBell))
+                    }))
+                }).put("normalOn", JSONArray(cfg.normalOn)).put("normalKinds", JSONArray(Present.NORMAL_KINDS)).put("attentionDelay", cfg.attentionDelay).put("alertOn", JSONArray(cfg.alertOn)).put("alertOff", JSONArray(cfg.alertOff))
                 // Portes et fenêtres des pièces, avec leur alerte du moment (choisie, ou selon la règle d'origine).
                 .put("openings", JSONArray().also { list ->
                     val on = cfg.alertOn.toSet(); val off = cfg.alertOff.toSet(); val seen = HashSet<String>()
@@ -600,7 +633,7 @@ class WebServer(private val app: App) {
     }
 
     /** Le relevé de lecture, avec les affiches refusées à la main. */
-    private fun playLog() = JSONObject().put("entries", PlayLog.json()).put("rejected", JSONArray(app.config.posterRejected.toList()))
+    private fun playLog() = JSONObject().put("entries", PlayLog.json()).put("rejected", JSONArray(if (app.config.demo) emptyList() else app.config.posterRejected.toList()))
 
     /** Lumières, serrures, portes, fenêtres et stores des pièces : ce que la page propose pour les pastilles de l'accueil. */
     private fun summaryDevices(): JSONArray {

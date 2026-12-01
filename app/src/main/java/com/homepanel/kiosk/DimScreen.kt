@@ -112,7 +112,7 @@ class DimScreen(ctx: Context) : FrameLayout(ctx) {
                 radar.shiftY = (Random.nextFloat() - 0.5f) * height * 0.06f
             }
             val now0 = playing.firstOrNull()?.let { p -> Posters.what(p).let { w -> listOf(w.title.ifEmpty { w.series }, w.artist).filter { it.isNotEmpty() }.joinToString(" · ") } }.orEmpty()
-            radar.set(t, date.text.toString(), sky, Radar.scan(app.config.rooms, app.ha.states), Radar.extras(games, now0))
+            radar.set(t, date.text.toString(), sky, Radar.scan(app.config.rooms, app.ha.states, app.config.summaryHidden.toSet(), app.config.summaryShown.toSet(), app.config.normalOn.toSet(), app.ha.reachable), Radar.extras(games, now0))
             return
         }
         updateCards(weatherState, games)
@@ -174,7 +174,7 @@ class DimScreen(ctx: Context) : FrameLayout(ctx) {
             Posters.find(playing) { url ->
                 Covers.load(url, context.dp(260)) { bmp ->
                     if (cardsKey != key || bmp == null) return@load
-                    if (Channels.isLogo(url)) { img.scaleType = ImageView.ScaleType.FIT_CENTER; if (!url.startsWith("teams:")) { val p = context.dp(12 * k); img.setPadding(p, p, p, p) } }
+                    if (Channels.isLogo(url)) { img.scaleType = ImageView.ScaleType.FIT_CENTER; if (Channels.isFile(url)) { val p = context.dp(12 * k); img.setPadding(p, p, p, p) } }
                     img.setImageBitmap(bmp); img.visibility = View.VISIBLE
                 }
             }

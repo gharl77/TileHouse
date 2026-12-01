@@ -14,10 +14,17 @@ import org.json.JSONObject
  */
 object Posters {
     private val found = HashMap<String, String>()
+    /** D'où vient l'affiche de chaque recherche (pour le relevé), et quand une recherche est restée sans affiche. */
+    private val from = HashMap<String, String>()
+    private val missed = HashMap<String, Long>()
+    private const val RETRY_MS = 6L * 3_600_000L
     private val pending = HashMap<String, ArrayList<(String) -> Unit>>()
     // Le nom de l'application dit si c'est de l'audio ; son identifiant aussi, mais sans « radio » (ca.radio-canada.toutv est de la vidéo).
     private val AUDIO_APP = Regex("music|musique|radio|podcast|balado|spotify|tunein|sonos|airplay|assistant|deezer|tidal|audible")
     private val AUDIO_ID = Regex("music|podcast|spotify|tunein|sonos|deezer|tidal|audible|music_assistant")
+
+    private val SERIES = Regex("^(.+?)(?:\\s+[-–—|]\\s+|\\s*:\\s+)(.+)$")
+    private val MATCH = Regex("(?<!\\S)(?:contre|c\\.|vs\\.?|@)(?!\\S)", RegexOption.IGNORE_CASE)
 
     /** Ce qu'on sait du titre en cours, d'après les attributs du lecteur. */
     class What(val title: String, val series: String, val artist: String, val app: String, val contentId: String, val video: Boolean) {
@@ -31,12 +38,15 @@ object Posters {
         val youtube: Boolean get() = "youtube" in app.lowercase() || "youtu" in contentId.lowercase()
 
         /**
-         * Ce qu'on essaie tour à tour : le titre tel quel, puis ce qui précède un tiret ou un deux-points
-         * (« Tatoué Rodéo - Ayer's Cliff » est une série suivie d'un épisode).
+         * Ce qu'on essaie tour à tour : le titre tel quel, puis ce qui précède un tiret ou un deux-points, la série suivie d'un
+         * épisode (« Les Rives - Épisode 4 », « Orbite : la panne »). Un match (« Coupe - Équipe A contre Équipe B ») n'a pas de
+         * série : ce qui précède le tiret est une compétition, qu'on ne cherche pas seule.
          */
-        val terms: List<String> get() = listOf(term, term.split(Regex("\\s+[-–—:|]\\s+|\\s*:\\s+"))[0].trim()
-            // Un seul mot court avant le tiret (« Coupe - Alouettes contre Elks ») est trop vague pour chercher une émission.
-            .takeIf { it.length >= 8 || it.contains(' ') }.orEmpty()).filter { it.length >= 2 }.distinct()
+        val terms: List<String> get() {
+            val m = SERIES.find(term)
+            val head = if (m == null || MATCH.containsMatchIn(m.groupValues[2])) "" else m.groupValues[1].trim()
+            return listOf(term, head).filter { it.length >= 2 }.distinct()
+        }
 
         /** Chaîne de télé, quand l'application (Télé Fibe) donne son code comme identifiant de contenu. */
         val channel: String get() = Channels.name(contentId)
@@ -48,11 +58,13 @@ object Posters {
     fun searchKey(w: What): String = (if (w.youtube) "yt|" else if (w.video) "v|" else "m|") + w.term.lowercase()
 
     /** Oublie l'affiche trouvée pour [key] : la prochaine lecture la cherchera de nouveau (ou appliquera un refus). */
-    fun forget(key: String) { found.remove(key); if (kept.remove(key) != null) save() }
+    fun forget(key: String) { restore(); found.remove(key); from.remove(key); missed.remove(key); if (kept.remove(key) != null) save() }
 
     // --- Affiches trouvées, gardées sur la tablette : après un redémarrage, pas de nouvelle recherche et l'image tout de suite.
     private const val KEEP_MS = 30L * 86_400_000L
     private const val KEEP_MAX = 300
+    /** Version des règles de comparaison : les affiches de films et de séries gardées sous d'anciennes règles sont oubliées. */
+    private const val RULES = 2
     private val kept = HashMap<String, JSONObject>()
     private var restored = false
 
@@ -64,7 +76,7 @@ object Posters {
         entries.filter { it.value.optString("url").isNotEmpty() && now - it.value.optLong("at") < KEEP_MS }.entries.sortedByDescending { it.value.optLong("at") }.take(max).associate { it.key to it.value }
 
     private fun prefs() = App.instance.getSharedPreferences("posters", 0)
-    private fun save() { prefs().edit().putString("found", JSONObject().also { o -> for ((k, v) in kept) o.put(k, v) }.toString()).apply() }
+    private fun save() { prefs().edit().putInt("rules", RULES).putString("found", JSONObject().also { o -> for ((k, v) in kept) o.put(k, v) }.toString()).apply() }
 
     /** Relit une fois les affiches gardées. */
     private fun restore() {
@@ -74,7 +86,8 @@ object Posters {
             val o = JSONObject(prefs().getString("found", "{}") ?: "{}")
             val all = HashMap<String, JSONObject>()
             for (k in o.keys()) o.optJSONObject(k)?.let { all[k] = it }
-            for ((k, v) in fresh(all, System.currentTimeMillis())) { kept[k] = v; found[k] = v.optString("url") }
+            val sameRules = prefs().getInt("rules", 1) == RULES
+            for ((k, v) in fresh(all, System.currentTimeMillis())) if (sameRules || !k.startsWith("v|")) { kept[k] = v; found[k] = v.optString("url"); from[k] = v.optString("source") }
         } catch (_: Exception) {}
     }
 
@@ -113,22 +126,39 @@ object Posters {
 
     // --- Réponses des services de recherche (une adresse d'image, ou vide)
 
-    /** Titre réduit à l'essentiel pour comparer : minuscules, sans accents ni ponctuation, sans article en tête. */
-    fun plainTitle(s: String): String = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
-        .replace(Regex("[^a-z0-9]+"), " ").trim().replace(Regex("^(le|la|les|l|the|un|une|a|an) "), "")
+    private val ACCENTS = Regex("[\\u0300-\\u036f]")
+    private val YEAR = Regex("\\((?:19|20)\\d{2}\\)")
+    private val NOT_WORD = Regex("[^\\p{L}\\p{N}]+")
+    private val ARTICLES = setOf("le", "la", "les", "l", "the", "un", "une", "a", "an")
+    private val JOINERS = setOf("et", "and")
+    private val ROMAN = mapOf("ii" to "2", "iii" to "3", "iv" to "4", "vi" to "6", "vii" to "7", "viii" to "8", "ix" to "9")
+
+    /**
+     * Titre réduit à l'essentiel pour comparer : minuscules, sans accents, ponctuation, année entre parenthèses ni article en
+     * tête ; « œ » vaut « oe », « & » vaut « et » (tous deux laissés de côté), « II » vaut « 2 ». Les lettres de tous les
+     * alphabets sont gardées.
+     */
+    fun plainTitle(s: String): String {
+        val bare = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD).replace(ACCENTS, "").replace("œ", "oe").replace("æ", "ae").replace("ß", "ss")
+        val words = java.text.Normalizer.normalize(bare, java.text.Normalizer.Form.NFC).replace(YEAR, " ").replace(NOT_WORD, " ").trim()
+            .split(' ').filter { it.isNotEmpty() && it !in JOINERS }.map { ROMAN[it] ?: it }
+        return (if (words.size > 1 && words[0] in ARTICLES) words.drop(1) else words).joinToString(" ")
+    }
 
     /**
      * Le résultat [found] est-il bien l'émission cherchée ([wanted]) ? Oui si les titres sont les mêmes, ou si l'un commence
-     * par l'autre, qui fait au moins deux mots, sans être beaucoup plus long (« Occupation Double Panamá » pour « Occupation double »). Les moteurs de
-     * recherche renvoient toujours quelque chose : sans cette vérification, « Sports 30 » recevait l'affiche d'une autre émission.
+     * par l'autre, qui fait au moins deux mots, sans être beaucoup plus long (« Grande traversée Pacifique » pour « Grande
+     * traversée »). Ce qui dépasse ne doit pas être un numéro : une suite n'est pas le premier film. Les moteurs de recherche
+     * renvoient toujours quelque chose d'approchant : sans cette vérification, on afficherait une autre émission.
      */
     fun sameTitle(wanted: String, found: String): Boolean {
         val w = plainTitle(wanted); val f = plainTitle(found)
-        if (w.length < 2 || f.length < 2) return false
+        if (w.isEmpty() || f.isEmpty()) return false
         if (w == f) return true
         val (short, long) = if (w.length <= f.length) w to f else f to w
-        // Un seul mot ne suffit pas pour reconnaître un titre plus long (« Sports » n'est pas « Sports 30 »).
-        return long.startsWith("$short ") && short.contains(' ') && short.length >= long.length * 0.6
+        // Un seul mot ne suffit pas pour reconnaître un titre plus long.
+        if (!long.startsWith("$short ") || !short.contains(' ') || short.length < long.length * 0.6) return false
+        return long.removePrefix(short).none { it.isDigit() }
     }
 
     /** TVmaze renvoie l'émission la plus proche du titre : on ne la garde que si c'est bien [query] (vide = sans vérification). */
@@ -315,7 +345,9 @@ object Posters {
         restore()
         // Affiche refusée à la main (relevé de la page web) : on ne cherche plus ce titre ; le logo de la chaîne, ou rien.
         if (key in cfg.posterRejected) { PlayLog.record(e, w, tr("affiche refusée")); cb(Channels.logo(w.contentId)); return }
-        found[key]?.let { cb(it); return }
+        // Une recherche restée sans affiche est retentée après quelques heures : le service était peut-être injoignable.
+        missed[key]?.let { if (System.currentTimeMillis() - it > RETRY_MS) { missed.remove(key); found.remove(key) } }
+        found[key]?.let { PlayLog.record(e, w, from[key].orEmpty(), it); cb(it); return }
         pending[key]?.let { it.add(cb); return }
         pending[key] = arrayListOf(cb)
         val q = Uri.encode(w.term)
@@ -325,7 +357,7 @@ object Posters {
         if (w.youtube) {
             // Sans l'identifiant de la vidéo, on cherche le titre et la chaîne sur YouTube.
             val k = cfg.youtubeKey
-            if (k.isNotEmpty()) simple("YouTube (clé)", "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=1&q=$q&key=${Uri.encode(k)}", ::fromYoutube)
+            if (k.isNotEmpty()) simple(tr("YouTube (clé)"), "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=1&q=$q&key=${Uri.encode(k)}", ::fromYoutube)
             // Sans clé (ou si elle échoue) : la page de recherche de YouTube, lue comme le ferait un navigateur.
             simple("YouTube", "https://www.youtube.com/results?search_query=$q", ::fromYoutubePage)
         } else if (w.video) {
@@ -343,17 +375,18 @@ object Posters {
             simple("iTunes", "https://itunes.apple.com/search?term=$q&media=podcast&limit=1") { fromItunes(it) }
         }
         fun done(url: String, source: String) {
-            if (found.size > 300) found.clear()
-            found[key] = url
+            if (found.size > 300) { found.clear(); from.clear(); missed.clear() }
+            found[key] = url; from[key] = source
+            if (url.isEmpty() || Channels.isLogo(url)) missed[key] = System.currentTimeMillis()
             keep(key, url, source)
-            PlayLog.record(e, w, source)
+            PlayLog.record(e, w, source, url)
             pending.remove(key)?.forEach { it(url) }
         }
         fun next(i: Int) {
             if (i >= steps.size) {
                 // Dernier recours pour la télé en direct : le logo de la chaîne.
                 val logo = Channels.logo(w.contentId)
-                if (logo.isNotEmpty()) done(logo, tr("logo de la chaîne")) else done("", tr("aucune affiche"))
+                if (logo.isNotEmpty()) done(logo, tr(if (Channels.isPlate(logo)) "nom de la chaîne" else "logo de la chaîne")) else done("", tr("aucune affiche"))
                 return
             }
             steps[i].second { url, note -> if (url.isNotEmpty()) done(url, steps[i].first + note) else next(i + 1) }
@@ -367,28 +400,46 @@ object Posters {
 
 /**
  * Chaînes de télé : Télé Fibe donne le code de la chaîne (« RDSHD ») comme identifiant de contenu. On en tire un nom
- * lisible et l'adresse d'un logo, dans une collection publique de logos de chaînes canadiennes (tv-logo/tv-logos).
+ * lisible et un logo, pris dans une collection publique de logos de chaînes canadiennes (tv-logo/tv-logos). Une chaîne
+ * absente de cette collection est dessinée : son nom, sur une plaque.
  */
 object Channels {
     private const val BASE = "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/canada/"
+    private const val PLATE = "channel:"
 
-    /** Code sans « HD » → nom affiché et nom du fichier du logo. Complétée au fil de ce que montre le relevé. */
-    private val KNOWN = mapOf(
-        "RDS" to ("RDS" to "rds"), "RDS2" to ("RDS 2" to "rds-2"), "RDSI" to ("RDS Info" to "rds-info"), "RDSINFO" to ("RDS Info" to "rds-info"),
-        "TVA" to ("TVA" to "tva"), "CFTM" to ("TVA" to "tva"), "TVASP" to ("TVA Sports" to "tva-sports"), "TVAS" to ("TVA Sports" to "tva-sports"), "TVASPORTS" to ("TVA Sports" to "tva-sports"),
-        "SRC" to ("ICI Télé" to "ici-tele"), "CBFT" to ("ICI Télé" to "ici-tele"), "ICITELE" to ("ICI Télé" to "ici-tele"), "RDI" to ("ICI RDI" to "ici-rdi"),
-        "ARTV" to ("ICI ARTV" to "ici-artv"), "EXPLORA" to ("ICI Explora" to "ici-explora"), "TSN" to ("TSN" to "tsn"), "SN" to ("Sportsnet" to "sportsnet"),
-"NVQB" to ("Noovo" to "noovo"), "TVAQH" to ("TVA" to "tva"), "TVAQ" to ("TVA" to "tva"), "NOOVO" to ("Noovo" to "noovo"),
-        "CBC" to ("CBC" to "cbc-television"), "CBMT" to ("CBC" to "cbc-television"),
+    /** Code sans « HD » → nom affiché. Complétée au fil de ce que montre le relevé. */
+    private val NAMES = mapOf(
+        "RDS" to "RDS", "RDS2" to "RDS 2", "RDSI" to "RDS Info", "RDSINFO" to "RDS Info",
+        "TVA" to "TVA", "CFTM" to "TVA", "TVAQH" to "TVA", "TVAQ" to "TVA", "TVASP" to "TVA Sports", "TVAS" to "TVA Sports", "TVASH" to "TVA Sports", "TVASPORTS" to "TVA Sports",
+        "SRC" to "ICI Télé", "CBFT" to "ICI Télé", "ICITELE" to "ICI Télé", "ICIQH" to "ICI Télé", "ICIQ" to "ICI Télé", "RDI" to "ICI RDI",
+        "ARTV" to "ICI ARTV", "EXPLORA" to "ICI Explora", "TSN" to "TSN", "SN" to "Sportsnet", "NVQB" to "Noovo", "NOOVO" to "Noovo", "TEL" to "Télé-Québec",
+        "MET" to "MétéoMédia", "MET-Q" to "MétéoMédia", "LCN" to "LCN", "CBC" to "CBC", "CBMT" to "CBC",
     )
 
-    /** Un code de chaîne : quelques lettres ou chiffres en majuscules (pas une adresse, pas un identifiant YouTube). */
-    fun code(contentId: String): String? = contentId.trim().takeIf { Regex("^[A-Z][A-Z0-9+]{1,9}$").matches(it) }?.removeSuffix("HD")?.removeSuffix("4K")?.takeIf { it.length >= 2 }
+    /** Nom de chaîne → fichier de la collection. Le nom saisi dans les réglages pour un code inconnu passe aussi par ici. */
+    private val LOGOS: Map<String, String> by lazy {
+        mapOf("RDS" to "rds", "RDS 2" to "rds-2", "RDS Info" to "rds-info", "TVA" to "tva", "TVA Sports" to "tva-sports", "TVA Sports 2" to "tva-sports-2", "TVA Sports 3" to "tva-sports-3",
+            "ICI Télé" to "ici-tele", "ICI Radio-Canada" to "ici-tele", "ICI Radio-Canada Télé" to "ici-tele", "Radio-Canada" to "ici-tele", "SRC" to "ici-tele",
+            "ICI RDI" to "ici-rdi", "RDI" to "ici-rdi", "ICI ARTV" to "ici-artv", "ARTV" to "ici-artv", "ICI Explora" to "ici-explora", "Explora" to "ici-explora",
+            "LCN" to "lcn", "MétéoMédia" to "meteo-media", "Météo Média" to "meteo-media", "Canal D" to "canal-d", "Canal M" to "canal-m", "Z" to "z", "Ztélé" to "z", "Z Télé" to "z",
+            "VRAK" to "vrak", "Casa" to "casa", "Évasion" to "evasion", "Historia" to "historia", "Séries+" to "series-plus", "Séries Plus" to "series-plus", "Addik" to "addik-tv", "addikTV" to "addik-tv",
+            "Prise 2" to "prise-2", "Unis TV" to "unis-tv", "Unis" to "unis-tv", "Zeste" to "zeste", "Moi et cie" to "moi-et-cie", "Investigation" to "investigation", "Vie" to "vie", "Yoopa" to "yoopa",
+            "Télétoon" to "teletoon", "Télémagino" to "telemagino", "La Chaîne Disney" to "disney-la-chaine", "Cinépop" to "cine-pop", "Super Écran 1" to "super-ecran-1", "Super Écran 2" to "super-ecran-2",
+            "Super Écran 3" to "super-ecran-3", "Super Écran 4" to "super-ecran-4", "TV5" to "tv-5", "TFO" to "tfo", "AMI-télé" to "ami-tele",
+            "CBC" to "cbc-television", "CBC News Network" to "cbc-news-network", "CTV" to "ctv", "CTV 2" to "ctv-2", "CTV News" to "ctv-news", "Global" to "global", "City" to "city-tv", "Citytv" to "city-tv",
+            "TSN" to "tsn", "TSN 2" to "tsn-2", "TSN 3" to "tsn-3", "TSN 4" to "tsn-4", "TSN 5" to "tsn-5", "Sportsnet" to "sportsnet", "Sportsnet One" to "sportsnet-one", "Sportsnet 360" to "sportsnet-360",
+            "CP24" to "cp24", "CPAC" to "cpac", "The Weather Network" to "the-weather-network", "APTN" to "aptn", "TVO" to "tvo", "YTV" to "ytv", "Treehouse" to "treehouse", "TLC" to "tlc", "HGTV" to "hgtv",
+            "W Network" to "w-network", "Food Network" to "food-network", "Showcase" to "showcase", "Family" to "family", "Animal Planet" to "animal-planet", "BNN Bloomberg" to "bnn-bloomberg",
+        ).entries.associate { Posters.plainTitle(it.key) to it.value }
+    }
+
+    /** Un code de chaîne : quelques lettres ou chiffres en majuscules, parfois un trait (pas une adresse, pas un identifiant YouTube). */
+    fun code(contentId: String): String? = contentId.trim().takeIf { Regex("^[A-Z][A-Z0-9+-]{1,9}$").matches(it) }?.removeSuffix("HD")?.removeSuffix("4K")?.trimEnd('-')?.takeIf { it.length >= 2 }
 
     /** Noms et numéros saisis dans les réglages : {code: {name, number}}. Vide hors de l'application (tests). */
     var custom: () -> JSONObject = { try { JSONObject(App.instance.config.fibeChannels) } catch (_: Throwable) { JSONObject() } }
 
-    fun name(contentId: String): String = code(contentId)?.let { c -> custom().optJSONObject(c)?.optString("name")?.takeIf { it.isNotBlank() } ?: KNOWN[c]?.first ?: c }.orEmpty()
+    fun name(contentId: String): String = code(contentId)?.let { c -> custom().optJSONObject(c)?.optString("name")?.takeIf { it.isNotBlank() } ?: NAMES[c] ?: c }.orEmpty()
 
     /** Numéro de la chaîne chez l'abonné (saisi dans les réglages : l'application ne le transmet pas). */
     fun number(contentId: String): String = code(contentId)?.let { custom().optJSONObject(it)?.optString("number")?.trim() }.orEmpty()
@@ -396,10 +447,21 @@ object Channels {
     /** « RDS · chaîne 1125 », ou le nom seul sans numéro connu. */
     fun label(contentId: String): String = listOf(name(contentId), number(contentId).takeIf { it.isNotEmpty() }?.let { tr("chaîne") + " " + it }.orEmpty()).filter { it.isNotEmpty() }.joinToString("  ·  ")
 
-    /** Adresse du logo ; pour un code inconnu, on tente le fichier du même nom (l'image ne s'affiche simplement pas s'il n'existe pas). */
-    fun logo(contentId: String): String = code(contentId)?.let { BASE + (KNOWN[it]?.second ?: it.lowercase()) + "-ca.png" }.orEmpty()
+    /** Adresse du logo, suivie du nom de la chaîne (après « # ») ; à défaut de logo connu, une plaque à son nom. Vide si ce n'est pas une chaîne. */
+    fun logo(contentId: String): String {
+        val c = code(contentId) ?: return ""
+        val name = name(contentId)
+        val file = LOGOS[Posters.plainTitle(name)] ?: NAMES[c]?.let { LOGOS[Posters.plainTitle(it)] }
+        return if (file == null) PLATE + name else BASE + file + "-ca.png#" + java.net.URLEncoder.encode(name, "UTF-8")
+    }
 
-    fun isLogo(url: String) = url.startsWith(BASE) || url.startsWith("teams:")
+    fun isLogo(url: String) = url.startsWith(BASE) || isPlate(url) || url.startsWith("teams:")
+    /** Une plaque dessinée par la tablette. */
+    fun isPlate(url: String) = url.startsWith(PLATE)
+    /** Un logo tiré de la collection : il a besoin d'air autour de lui. */
+    fun isFile(url: String) = url.startsWith(BASE)
+    /** Nom à dessiner sur la plaque : celui d'une plaque, ou celui d'un logo qu'on n'a pas pu charger. */
+    fun plateName(url: String): String = if (isPlate(url)) url.removePrefix(PLATE) else try { java.net.URLDecoder.decode(url.substringAfter('#', ""), "UTF-8") } catch (_: Exception) { "" }
 }
 
 /** Icône « télé » du bandeau : visible quand un lecteur joue, avec leur nombre s'il y en a plusieurs. La toucher montre les affiches. */

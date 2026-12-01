@@ -86,7 +86,7 @@ object Music {
         val total = queue.optInt("items", 0)
         val pos = if (queue.isNull("current_index")) -1 else queue.optInt("current_index", -1)
         val where = if (total > 1 && pos >= 0) "${pos + 1} ${tr("de")} $total" else ""
-        return listOf(if (next.isEmpty()) "" else tr("À suivre") + " : " + next, where).filter { it.isNotEmpty() }.joinToString(" · ")
+        return listOf(if (next.isEmpty()) "" else tr("À suivre") + I18n.colon + next, where).filter { it.isNotEmpty() }.joinToString(" · ")
     }
 
     class QueueItem(val id: String, val name: String, val duration: Int)
@@ -233,6 +233,29 @@ internal object Covers {
         })
     }
 
+    /** Plaque au nom de la chaîne, sur fond sombre : une ligne, ou deux si le nom est long. */
+    private fun plate(url: String): Bitmap? {
+        val name = Channels.plateName(url).trim()
+        if (name.isEmpty()) return null
+        cache.get("plate:$name")?.let { return it }
+        val w = 600; val h = 400
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(out)
+        c.drawColor(0xFF1B2230.toInt())
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE; textAlign = android.graphics.Paint.Align.CENTER; typeface = android.graphics.Typeface.DEFAULT_BOLD }
+        val words = name.split(' ')
+        val lines = if (name.length <= 10 || words.size < 2) listOf(name) else words.indices.drop(1).map { words.take(it).joinToString(" ") to words.drop(it).joinToString(" ") }
+            .minByOrNull { maxOf(it.first.length, it.second.length) }!!.toList()
+        paint.textSize = 130f
+        val widest = lines.maxOf { paint.measureText(it) }
+        if (widest > 500f) paint.textSize = 130f * 500f / widest
+        val step = paint.textSize * 1.12f
+        val first = h / 2f - (paint.ascent() + paint.descent()) / 2f - step * (lines.size - 1) / 2f
+        lines.forEachIndexed { i, l -> c.drawText(l, w / 2f, first + i * step, paint) }
+        cache.put("plate:$name", out)
+        return out
+    }
+
     fun load(url: String, size: Int, cb: (Bitmap?) -> Unit) {
         if (url.isEmpty()) { cb(null); return }
         cache.get(url)?.let { cb(it); return }
@@ -256,10 +279,12 @@ internal object Covers {
             } }
             return
         }
+        // Chaîne sans logo connu : une plaque à son nom (voir Channels.logo).
+        if (Channels.isPlate(url)) { cb(plate(url)); return }
         val full = if (url.startsWith("/")) App.instance.config.url.trimEnd('/') + url else url
         val req = try { Request.Builder().url(full).build() } catch (_: IllegalArgumentException) { cb(null); return }
         http.newCall(req).enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) { main.post { cb(null) } }
+            override fun onFailure(call: Call, e: IOException) { main.post { cb(if (Channels.isFile(url)) plate(url) else null) } }
             override fun onResponse(call: Call, response: Response) {
                 val bmp = try {
                     response.use { r ->
@@ -277,6 +302,8 @@ internal object Covers {
                     if (bmp != null) { cache.put(url, bmp); cb(bmp) }
                     // Les vieilles vidéos YouTube n'ont pas la grande miniature 16:9 : on prend la petite.
                     else if (url.endsWith("/hq720.jpg")) load(url.removeSuffix("hq720.jpg") + "mqdefault.jpg", size, cb)
+                    // Un logo retiré de la collection : le nom de la chaîne plutôt qu'un cadre vide.
+                    else if (Channels.isFile(url)) cb(plate(url))
                     else cb(null)
                 }
             }
@@ -526,7 +553,7 @@ class MusicPanel(private val act: MainActivity) : FrameLayout(act) {
             }, LinearLayout.LayoutParams(act.dp(24), act.dp(24)))
             val state = when {
                 !ok -> tr("Hors ligne")
-                Music.busyElsewhere(e) -> tr("Autre source") + e?.attrs?.str("source").orEmpty().let { if (it.isEmpty()) "" else " : $it" }
+                Music.busyElsewhere(e) -> tr("Autre source") + e?.attrs?.str("source").orEmpty().let { if (it.isEmpty()) "" else I18n.colon + it }
                 e?.state == "playing" -> tr("En lecture")
                 e?.state == "paused" && Music.active(e) -> tr("En pause")
                 else -> ""
@@ -732,7 +759,7 @@ class MusicPanel(private val act: MainActivity) : FrameLayout(act) {
                 postDelayed({
                     if (my != playGen || !showing || ha.states[leader]?.state in setOf("playing", "buffering")) return@postDelayed
                     failed = true
-                    nowTitle.text = tr("Lecture impossible") + " : " + item.name
+                    nowTitle.text = tr("Lecture impossible") + I18n.colon + item.name
                     nowSub.setTextColor(0xFFFF6B5E.toInt())
                     nowSub.text = name(leader) + " " + tr("a reçu la musique mais ne la joue pas. Essayez une autre enceinte, ou vérifiez celle-ci dans Music Assistant.")
                 }, 10_000)
@@ -740,7 +767,7 @@ class MusicPanel(private val act: MainActivity) : FrameLayout(act) {
             }
             playGen++
             failed = true
-            nowTitle.text = tr("Lecture impossible") + " : " + item.name
+            nowTitle.text = tr("Lecture impossible") + I18n.colon + item.name
             nowSub.setTextColor(0xFFFF6B5E.toInt())
             nowSub.text = Music.playError(r.optJSONObject("error")?.optString("message").orEmpty())
         }

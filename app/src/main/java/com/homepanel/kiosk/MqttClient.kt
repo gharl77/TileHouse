@@ -132,12 +132,12 @@ class MqttClient(private val listener: Listener) {
         writeNow(0x10, body.toByteArray())
 
         val (type, ack) = readPacket(input)
-        if (type and 0xF0 != 0x20 || ack.size < 2) throw IOException("réponse inattendue du broker")
+        if (type and 0xF0 != 0x20 || ack.size < 2) throw IOException(tr("réponse inattendue du broker"))
         when (ack[1].toInt()) {
             0 -> {}
             4 -> throw IOException(tr("identifiant ou mot de passe refusé"))
             5 -> throw IOException(tr("accès non autorisé"))
-            else -> throw IOException("connexion refusée (code ${ack[1]})")
+            else -> throw IOException(tr("connexion refusée") + " (code ${ack[1]})")
         }
         connected = true
         lastError = null
@@ -174,7 +174,7 @@ class MqttClient(private val listener: Listener) {
     }
 
     private fun writeNow(type: Int, body: ByteArray) {
-        val o = out ?: throw IOException("non connecté")
+        val o = out ?: throw IOException(tr("non connecté"))
         synchronized(this) {
             o.write(type)
             var len = body.size

@@ -83,14 +83,14 @@ object Trackers {
         parts.add(stateText(states[t.entity]?.state))
         if (active(states[t.entity]?.state)) {
             progress(states[t.progress])?.let { parts.add("$it %") }
-            remainingMinutes(states[t.remaining], now)?.let { parts.add(tr("reste") + " " + remainingText(it)) }
+            remainingMinutes(states[t.remaining], now)?.let { parts.add(if (I18n.english) remainingText(it) + " " + tr("reste") else tr("reste") + " " + remainingText(it)) }
         }
         return parts.filter { it.isNotEmpty() }.joinToString("  ·  ")
     }
 
     /** Pastilles de l'accueil : les appareils sans pièce qui travaillent en ce moment. */
     fun chips(list: List<Tracker>, states: Map<String, EntityState>, now: Long): List<Present.Chip> = list.filter { it.room.isEmpty() && active(states[it.entity]?.state) }.map { t ->
-        Present.Chip(0, (if (t.icon.isEmpty()) "" else t.icon + " ") + t.name + " : " + statusLine(t, states, now).replace("  ·  ", " · "), 0, "tracker", color = 0xFF30B0C7.toInt())
+        Present.Chip(0, (if (t.icon.isEmpty()) "" else t.icon + " ") + t.name + I18n.colon + statusLine(t, states, now).replace("  ·  ", " · "), 0, "tracker", color = 0xFF30B0C7.toInt())
     }
 }
 
@@ -162,7 +162,7 @@ internal fun MainActivity.checkTrackers(ids: Set<String>) {
         val on = Trackers.active(state)
         val was = trackerActive.put(t.entity, on)
         if (was == true && !on && t.notify && state.lowercase() != "failed") app.receiveNotice(JSONObject()
-            .put("title", t.name + " : " + tr("terminé")).put("message", app.ha.states[t.title]?.state?.takeIf { it.isNotBlank() && it != "unknown" }.orEmpty())
+            .put("title", t.name + I18n.colon + tr("terminé")).put("message", app.ha.states[t.title]?.state?.takeIf { it.isNotBlank() && it != "unknown" }.orEmpty())
             .put("icon", t.icon.ifEmpty { "✅" }).put("color", "green").put("sound", true).put("tag", "suivi_" + t.entity).toString())
     }
     if (trackerViews.isNotEmpty()) updateTrackerCards(images = list.any { it.entity in ids })

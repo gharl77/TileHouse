@@ -14,6 +14,8 @@ class PersonAlerts(private val app: App) : HaClient.Listener {
     private var sensors: Map<String, String> = emptyMap()
     /** Sonnettes : entités de coup de sonnette → caméra. */
     private var rings: Map<String, String> = emptyMap()
+    /** Une sonnette a-t-elle été trouvée parmi les caméras des pièces ? */
+    val hasBell: Boolean get() = rings.isNotEmpty()
     private val last = HashMap<String, String>()
     private val lastAlert = HashMap<String, Long>()
     private val lastRing = HashMap<String, Long>()

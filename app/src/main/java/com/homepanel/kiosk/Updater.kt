@@ -76,7 +76,7 @@ class Updater(private val app: App) {
             .header("Accept", "application/vnd.github+json").header("User-Agent", "TileHouse/$installed").build()
         http.newCall(req).enqueue(object : okhttp3.Callback {
             override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
-                main.post { status = tr("Vérification impossible") + " (${e.message ?: "réseau"})"; changed(); cb?.invoke() }
+                main.post { status = tr("Vérification impossible") + " (${e.message ?: tr("réseau")})"; changed(); cb?.invoke() }
             }
             override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
                 val text = response.use { if (it.isSuccessful) it.body?.string() else null }
@@ -106,7 +106,7 @@ class Updater(private val app: App) {
         val cfg = app.config
         if (!updateAvailable || cfg.demo || cfg.announcedVersion == rel.version) return
         cfg.announcedVersion = rel.version
-        app.receiveNotice(JSONObject().put("title", tr("Nouvelle version de TileHouse") + " : " + rel.version)
+        app.receiveNotice(JSONObject().put("title", tr("Nouvelle version de TileHouse") + I18n.colon + rel.version)
             .put("message", tr("Pour l'installer : Réglages, À propos, puis Installer."))
             .put("icon", "⬇️").put("color", "blue").put("tag", "tilehouse_update").toString())
     }
@@ -123,7 +123,7 @@ class Updater(private val app: App) {
         val dest = File(app.cacheDir, "update.apk")
         val req = Request.Builder().url(rel.apkUrl).header("User-Agent", "TileHouse/$installed").build()
         http.newCall(req).enqueue(object : okhttp3.Callback {
-            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) { fail(e.message ?: "réseau") }
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) { fail(e.message ?: tr("réseau")) }
             override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
                 try {
                     response.use { r ->
@@ -137,7 +137,7 @@ class Updater(private val app: App) {
     }
 
     private fun fail(msg: String) {
-        main.post { busy = false; status = tr("Échec de la mise à jour") + " : $msg"; changed() }
+        main.post { busy = false; status = tr("Échec de la mise à jour") + I18n.colon + msg; changed() }
     }
 
     /** Android 8+ : l'utilisateur doit autoriser TileHouse à installer des applications (une seule fois). */
@@ -176,7 +176,7 @@ class Updater(private val app: App) {
                 s.commit(pending.intentSender)
             }
         } catch (e: Exception) {
-            busy = false; status = tr("Échec de la mise à jour") + " : ${e.message}"; changed()
+            busy = false; status = tr("Échec de la mise à jour") + I18n.colon + e.message; changed()
             return status
         } finally { file.delete() }
         return null

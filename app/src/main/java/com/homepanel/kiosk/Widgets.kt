@@ -26,6 +26,17 @@ import kotlin.math.roundToInt
 fun Context.dp(v: Number): Int = (v.toFloat() * resources.displayMetrics.density + 0.5f).toInt()
 fun Context.dpf(v: Number): Float = v.toFloat() * resources.displayMetrics.density
 
+/** Vues rangées par identifiant, plusieurs par identifiant au besoin : un appareil peut figurer dans deux cartes de l'accueil. */
+class Views<V> {
+    private val map = LinkedHashMap<String, ArrayList<V>>()
+    fun add(id: String, view: V) { map.getOrPut(id) { ArrayList() }.add(view) }
+    operator fun get(id: String): List<V> = map[id].orEmpty()
+    operator fun contains(id: String) = id in map
+    fun all(): List<Pair<String, V>> = map.flatMap { (id, list) -> list.map { id to it } }
+    fun isNotEmpty() = map.isNotEmpty()
+    fun clear() = map.clear()
+}
+
 fun roundRect(color: Int, radius: Float) = GradientDrawable().apply { setColor(color); cornerRadius = radius }
 fun oval(color: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
 

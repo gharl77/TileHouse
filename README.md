@@ -80,15 +80,15 @@ memory‑light on aging hardware (developed on a Samsung Galaxy Tab A 10.1, SM�
 - **Family messages**: short notes pinned at the top of the home screen, written on the tablet or from the web page.
 - **Everyday helpers**: tracked appliances (3D printer, washer, oven…), a good-night summary, a birthday banner, a screen-cleaning mode and a confirmation before unlocking a door.
 - **Home health**: chips for low batteries and devices offline, only when there is a problem.
-- **Two layouts** (*Appearance → Layout*): **Classic** — the home screen lists the rooms and the tools sit at the top right — or **Side navigation** — the rooms stay in a rail on the left, and in a room the camera and the players sit side by side, with idle players on a single line. Independent of the skin. With side navigation the home screen also shows previews of the tools (lists, running timers, the game in progress), your favourite devices as tiles and the cameras you choose (*Home → Home favourites*, *Tool previews* and *Home cameras* on the web page).
+- **Two ways to get around** (*Appearance → Navigation*): **Rooms on the home screen** — the home screen lists the rooms and the tools sit at the top right — or **Rooms on the left of the screen** — the rooms stay in a rail on the left, and in a room the camera and the players sit side by side, with idle players on a single line. Independent of the skin. With the rooms on the left the home screen also shows previews of the tools (lists, running timers, the game in progress), your favourite devices as tiles and the cameras you choose (*Home → Home favourites*, *Tool previews* and *Home cameras* on the web page).
 
-  | Side navigation: home | Side navigation: a room |
+  | Rooms on the left: home | Rooms on the left: a room |
   |---|---|
   | <img src="docs/screenshots/side-home.png" alt="Home screen with the room rail on the left"> | <img src="docs/screenshots/side-room.png" alt="A room with the camera and the player side by side"> |
 
   <img src="docs/screenshots/side-home-extras.png" width="860" alt="Home screen with list previews, favourite devices and cameras">
 - **Sections shown**: hide what you do not use — weather, agenda, shortcuts, electricity chip, scores, timers, lists, Music, This morning — in the settings or on the web page (*Appearance → Sections shown*); a hidden section keeps its settings.
-- **Home screen by priority** (optional): a *Needs attention* area, quiet information chips, and cards you choose, size and order for each time of day — weather, calendar, news, electricity, now playing, a room, a device, a camera.
+- **Home screen by priority** (optional): a *Needs attention* area, quiet chips, and cards you choose, size and order for each time of day — weather, calendar, news, electricity, now playing, a room, a device, a camera.
 - **Header chips** summarising temperature, humidity, motion, doors, windows, blinds and curtains, leaks, smoke detectors and locks, tap for the details and quick actions.
 - **Web configuration page** served by the tablet itself: set everything up comfortably from a computer or phone.
 - **MQTT discovery**: the tablet shows up in Home Assistant as a device (battery, charging, screen, brightness, theme, notifications, updates…).
@@ -160,7 +160,8 @@ adb install TileHouse-<version>.apk
 3. **Add rooms.** Click **Import HA areas** to create one room per Home Assistant area with its main devices, or **+ Add a room** to build
    them by hand. Then pick devices from the list on the right.
 4. **Set up the home screen** (weather, calendars, people) in the **Home** tab, and the floor order in the **Rooms** tab.
-5. **Set a PIN** in **Security & backups** so nobody else on your network can change the configuration.
+5. **Set a PIN** on the tablet (⋮ → settings → **Access**) so nobody else on your network can change the configuration. The first
+   PIN is chosen on the tablet itself; the web page can change it afterwards.
 
 Everything can also be done directly on the tablet, from the ⋮ menu in the top‑right corner.
 
@@ -288,7 +289,8 @@ Everything can also be done directly on the tablet, from the ⋮ menu in the top
 <img src="docs/screenshots/chip-detail.png" width="860" alt="Lights that are on, with a Turn off button on each and Turn all off at the bottom">
 
 The details of the *lights on*, *blinds open* and *unlocked* chips end with one button: **Turn all off**, **Close all** or
-**Lock all**. It only ever turns off, closes or locks, and disappears once there is nothing left to do.
+**Lock all**. It only ever turns off, closes or locks, and disappears once there is nothing left to do. A chip whose normal state
+is *on / open* counts what is off or closed: its window lists exactly those, and has no such button.
 
 **Who's home** accepts several kinds of entities, so it works with any presence setup:
 
@@ -304,7 +306,9 @@ The details of the *lights on*, *blinds open* and *unlocked* chips end with one 
 and shows a full red screen with the detector, its room and the time, until someone taps *Silence the alarm*. A **water leak**
 detector does the same in blue, with a softer two-beep sound. Both ignore quiet hours and the notification sound switch, come in
 front of the settings or a camera, and leave an entry in the notification centre. If the tablet's alarm volume is at zero, a real
-alarm raises it. *Test the alarm* (tablet and web page, *Alerts & sounds*) shows the same screen with the same sound.
+alarm raises it. A detector that **stops answering during its alarm** (burnt, unplugged, Home Assistant restarting) does not stop it:
+the siren goes on and the screen says *the detector no longer responds*. *Test the alarm* (tablet and web page, *Alerts & sounds*)
+shows the same screen with the same sound.
 
 | Smoke or carbon monoxide | Water leak |
 |---|---|
@@ -319,10 +323,10 @@ page (*Home → Family messages*). Tap a note to read it in full or erase it. Up
 
 | Unlock confirmation | New family message |
 |---|---|
-| <img src="docs/screenshots/unlock-confirm.png" alt="Unlock? window with Cancel and Unlock buttons"> | <img src="docs/screenshots/family-note.png" alt="New message window with the keyboard, the signature and the duration"> |
+| <img src="docs/screenshots/unlock-confirm.png" alt="Unlock? window with Cancel and Unlock buttons"> | <img src="docs/screenshots/family-note.png" alt="New message window with the text, the signature and the duration"> |
 
-**Tracked appliances.** A 3D printer, a washer, an oven: give the entity that holds the appliance's state (web page, *Devices &
-health*); progress, time left, job name and an image (a camera or an image entity) are optional. Attached to a room, the appliance
+**Tracked appliances.** A 3D printer, a washer, an oven: give the entity that holds the appliance's state (web page, *Tools &
+media → Tracked devices*); progress, time left, job name and an image (a camera or an image entity) are optional. Attached to a room, the appliance
 has a card there, always visible, with its picture, the job, a progress bar and the time left. Without a room, it makes a chip on
 the home screen only while it is working ("Washer: Washing · 25 min left"). Idle states (`idle`, `off`, `initial`, `finish`,
 `Inactive`…) are recognised automatically, and each appliance can send a notification when it has finished.
@@ -334,7 +338,10 @@ unlocked or open, room by room. What the tablet can do has its button (*Turn off
 once; an open door or window is marked *close it by hand*. An item that gets settled turns green. When nothing is left, the
 window says *The house is ready* and closes by itself. Otherwise it closes after one minute without a touch (the ring at the top
 right empties as the minute passes), so it does not stay on screen all night. The shortcut is recognised by its name, or chosen
-on the web page (*Home → Shortcuts*).
+on the web page (*Home → Shortcuts*). **The window only affirms what has answered**: a lock that has just moved reads *Checking…*
+for up to a minute; one that does not answer reads *Not responding*, with its last known state, *check in person* — and the house
+is never said to be ready until every lock has confirmed. Doors and windows whose sensor does not answer are named. When the
+tablet cannot reach Home Assistant, the window says so instead.
 The automatic detection needs the full *Good night* in the name (or *Bonne nuit*, *dodo*, *coucher*), so a scene called *Movie night*
 does not open it. The same window can follow **any shortcut**: turn on its *Check afterwards* switch on the web page
 (*Home → Shortcuts*), for example on a leaving shortcut. The window then carries the shortcut's name. It opens whether the
@@ -396,19 +403,25 @@ the current value, the minimum and the maximum.
   nicknames and the usual French ones), their **two logos** side by side, from ESPN's public team lists; otherwise a search
   by title on TVmaze (shows) and iTunes (films, music, podcasts). An optional TMDB key gives better film and series posters
   (test it with the button next to the field). **A result is kept only when it really is the programme**: search engines always
-  answer something close, so the title found must be the one that is playing — case, accents, punctuation and a leading
-  article aside, and a slightly longer title is accepted (*Occupation Double Panamá* finds *Occupation double*). A person is
-  never kept. With a TMDB key the search goes further: when no visible title matches — a **dubbed film or series** that TMDB
+  answer something close, so the title found must be the one that is playing — case, accents, punctuation, a leading article and
+  a year in brackets aside; *œ* counts as *oe*, *&* as *and*, *II* as *2*, and titles in any alphabet are compared. A slightly
+  longer title is accepted when at least two words agree (*Grande traversée Pacifique* finds *Grande traversée*), but never when
+  what is left over is a number: a sequel is not the first film. A person is never kept. With a TMDB key the search goes further: when no visible title matches — a **dubbed film or series** that TMDB
   lists under another name — the tablet reads the full record of the first three results and compares with all their titles,
   original, translated and per country (Quebec's included); and when several series share a title on a TV channel, the one
   **aired by that channel** wins. Among equals, the exact title comes first, then a series on a TV channel, then a Canadian or
   French-language production, then the most popular. **Live TV** (Bell Fibe TV on an Apple TV gives the programme title and the
   channel code): the card shows the channel — and its number once you have typed it on the web page (*Tools & media → Now playing → TV channels*:
-  Fibe gives a code, not the number; the codes already seen are listed there) —, the search also tries the part of the title before a dash ("Series - Episode"),
-  and when nothing is found the **channel's logo** is shown, from a public collection of Canadian channel logos.
-  A **log** on the web page (*Tools & media → Now playing → Log*) lists the last titles as each player reported them and where the
-  poster came from, to understand why one is missing; it stays on the tablet.
-  The log says how TMDB recognised a title (*TMDB · original title: Home Alone*, *TMDB · aired by TVA*).
+  Fibe gives a code, not the number; the codes already seen are listed there) —, the search also tries the part of the title before a dash or a colon
+  (*Series - Episode*, *Series: episode*), even a single word — except for a game (*Cup - Reds vs Blues*) —, and when nothing is
+  found the **channel's logo** is shown, from a public collection of Canadian channel logos. A channel that collection does not
+  have, or whose logo does not load, gets a plate with its name; a name typed under *TV channels* can also bring a logo. A search
+  that found nothing is tried again after six hours.
+  A **log** on the web page (*Tools & media → Now playing → Log*) keeps the last 150 titles played in your rooms, as each player
+  reported them, with a thumbnail of the poster found and where it came from. A title is noted when it starts, even if nobody looks
+  at its poster; the poster itself is only searched for when the tablet shows it (a card, the TV icon's window, the screen saver),
+  or right away with *Search for the poster* in the log. The log stays on the tablet.
+  It says how TMDB recognised a title (*TMDB · original title: The Lost Lighthouse*, *TMDB · aired by TVA*).
   **You have the last word**: each title whose poster came from a search (TMDB, TVmaze, iTunes) has a *Wrong poster* button in
   the log. A refused title is no longer searched and shows the channel's logo; *Restore* undoes it. It applies the next time
   the title plays. **Posters found are kept on the tablet for thirty days**, so after a restart they show at once, without a new search.
@@ -462,13 +475,14 @@ Long‑press a tile to open its control panel:
 - Battery cameras that can't produce a snapshot on demand (some Eufy models, for example) fall back to the camera's latest event image
   from Home Assistant.
 - **Tap a camera** for a full‑screen **live view**. TileHouse tries the camera's own **RTSP** stream first when the integration
-  publishes one, then Home Assistant's **HLS** stream. Hardware decoding is used; 1080p streams are recommended on older tablets.
+  publishes one, then Home Assistant's **HLS** stream if the camera offers one. Hardware decoding is used; 1080p streams are
+  recommended on older tablets.
 - **PTZ cameras**: **swipe** on the live view to pan or tilt. TileHouse finds the camera's PTZ buttons
   (e.g. `button.<camera>_pan_left`) or uses the **ONVIF** `onvif.ptz` service.
 - The live view closes itself after 5 minutes so a stream is never left running.
 - **Eufy**: when a camera's `switch.<camera>_rtsp_stream` is off, TileHouse turns it on for the live view, waits for the stream
   address, and turns it off again afterwards.
-- **Person alert** (Display → Cameras): when a room camera detects a person, its live view opens full screen for 20 seconds
+- **Person alert** (*Alerts & sounds → Camera alerts*): when a room camera detects a person, its live view opens full screen for 20 seconds
   (10–60 s) with a red "Person detected" banner. Detections come from `event.<camera>_detection` entities (`event_type: person`)
   or `binary_sensor` person detectors. Option: *Trigger on person only / any motion*. The countdown starts with the first video
   frame; touching the screen keeps the live view open.
@@ -520,8 +534,8 @@ data:
 
 <img src="docs/screenshots/notification.png" width="860" alt="A notification card with a camera snapshot">
 
-**Notification center.** A notification stays on screen for at most **30 seconds** (configurable in *Sleep & sounds → Notifications*,
-on the web page, or with the number entity *Notification duration*; a shorter `duration` from the automation wins). If nobody taps
+**Notification center.** A notification stays on screen for at most **30 seconds** (configurable in *Alerts → Notifications* on the tablet,
+*Alerts & sounds* on the web page, or with the number entity *Notification duration*; a shorter `duration` from the automation wins). If nobody taps
 **OK**, it stays **unread** and a **bell** with a red counter appears next to the time. Tap the bell to see every unread
 notification, newest first:
 
@@ -529,7 +543,7 @@ notification, newest first:
 - **Select** (or long‑press a notification), tick several, then **Mark as read**;
 - **Mark all as read**.
 
-**Tags.** Add `"tag": "leon_stuck"` to a notification: a new one with the same tag replaces the old one, and sending the message
+**Tags.** Add `"tag": "vacuum_stuck"` to a notification: a new one with the same tag replaces the old one, and sending the message
 `clear_notification` with that tag removes it from the tablet, like the companion app does on phones (e.g. when the vacuum is back
 on its base). With the helper script below, use its `tag` field.
 
@@ -618,13 +632,15 @@ With a button:
   until you tap **OK**. Timers ring even when notification sounds are off or during quiet hours: you started them yourself.
 - If the settings or a camera's live view are open at that moment, the dashboard comes back to the front with the card, so the
   **OK** button is always there to stop the alarm.
+- **Timers survive a restart** of the app or of the tablet: they keep counting. One that ended meanwhile rings when the app is back
+  if it was less than ten minutes ago; otherwise a notification says *Timer ended while the tablet was off*.
 - The alarm uses Android's **alarm volume** (*Android settings → Sounds → Volume → Alarm*). If it is at 0, timers would be
   silent: the timers window then shows a warning with a **Turn it up** button.
 - **Long-press an item of a list** to start a timer with its name (or to remove the item).
 
 ### Sleep, screen saver and sounds
 
-Everything here is in the tablet's **Sleep & sounds** tab and on the web page (*Display*).
+Everything here is in the tablet's **Screen** and **Alerts** tabs and on the web page (*Screen & sleep*, *Alerts & sounds*).
 
 **Screen saver:** after the idle delay the screen shows the **time, date and current weather** (moving a little every
 minute so nothing burns in, at a brightness you choose, 1–60 %), a **radar**, a **photo frame**, or a **black screen**. A touch wakes it.
@@ -637,9 +653,13 @@ access to albums and assets is enough), then pick the album. The key is encrypte
 are shown (videos are skipped), in Immich's "preview" size.
 
 The **radar** is a slow sweep on a black screen: each room with something on or open is a dot — amber for lights, red for an open
-door or window or an unlocked lock — that brightens as the sweep passes. Beside it: the time, the weather, the house's status lines
-(lights on, doors or windows open, locks), the score of the teams you follow and what is playing. The dots are spread around the
-circle in room order; it is not a floor plan.
+door or window, or for a lock that is unlocked or does not answer — that brightens as the sweep passes. Beside it: the time, the
+weather, the house's status lines (lights on, doors or windows open, locks), the score of the teams you follow and what is
+playing. The dots are spread around the circle in room order; it is not a floor plan. The radar counts what the chips count: the
+devices you unticked are left out, and so is what you set as *normally on / open*. **It only affirms what it knows**: *Locks
+secured* shows when every lock has confirmed it, and a lock that does not answer shows as *Lock not responding* — a lock that has
+just been operated gets a minute first, because many go silent for some twenty seconds. *All quiet* needs every sensor to answer,
+and without Home Assistant the radar says *Home Assistant is not answering*.
 
 <img src="docs/screenshots/screensaver-radar.png" width="860" alt="Radar screen saver: a sweep with one dot per room, the time, the weather and the house's status lines">
 
@@ -655,7 +675,7 @@ wakes up, sounds a siren and shows a red screen with the detector and its room u
 It ignores quiet hours and the notification sound switch, and raises the tablet's alarm volume if it is at zero.
 *Test the alarm* (tablet and web page) shows the same screen with the same siren.
 
-<img src="docs/screenshots/screensaver.png" width="860" alt="Screen saver with the time and weather">
+<img src="docs/screenshots/screensaver.png" width="860" alt="Screen saver with the time, the date, the weather and what is playing">
 
 **Wake on motion** (only on tablets with a front camera, off by default): the front camera watches the room at very low
 resolution (about 2 frames per second) and treats someone passing in front of the tablet like a touch, so the screen doesn't dim,
@@ -666,8 +686,14 @@ permission when you turn it on.
 
 Sensors don't take tile space: temperature, humidity, motion, presence, doors, windows, water leaks, smoke and carbon monoxide detectors and locks are summarised as
 **chips under the room name**. Chips turn orange when something needs attention (door open, motion, leak, unlocked, or a lock
-that no longer answers: *Lock not responding*). The chips for lights, doors and windows only appear when something is on or open.
-Tap any chip to see the individual devices.
+that no longer answers: *Lock not responding*; just after an operation it reads *Checking the lock…* for up to a minute). The
+chips for lights, doors and windows only appear when something is on or open, and the smoke chip only when a detector is in alarm
+(the Cockpit skin keeps a lamp for each of them on the classic home screen). **Garage doors and gates** that Home Assistant can
+operate (`cover` of class `garage`, `gate` or `door`) count as doors, with those that only have a sensor. Tap any chip to see the
+individual devices; the line of an open garage door has a *Close* button, never one to open it.
+
+A device whose state Home Assistant does not know reads **Unknown state** on its tile (*Not responding* for a lock), greyed out —
+never *Closed*, *Dry* or *OK*. Tapping a blind in that case opens its window instead of moving it.
 
 <img src="docs/screenshots/chip-detail.png" width="860" alt="Chip details">
 
@@ -678,7 +704,7 @@ The background is **a theme or a wallpaper, one or the other**: choosing one tur
 
 - A **wallpaper** is one of 5 gradients (Night, Dawn, Ocean, Forest, Graphite) or **your own photo**. Send the photo from the web
   page (*Appearance → Background → Choose a photo*, JPEG, PNG or WebP up to 25 MB) or pick a file on the tablet itself
-  (*Display → Background → My photo*). It is reduced to the screen size, kept only on the tablet, and covered with a veil that
+  (*Appearance → Background → My photo*). It is reduced to the screen size, kept only on the tablet, and covered with a veil that
   depends on the skin so the text stays readable (dark for most skins, light paper for Paper). Pastel and Neon take their
   colour from the photo. A photo taken sideways by a phone is straightened. Demo mode never shows your photo.
 - A **theme** is one of 18 that add a gradient, a few discreet decorations and a matching greeting. Coming back from a wallpaper
@@ -714,36 +740,42 @@ cards, always in the same order. **By priority** sorts things by what they ask o
   or no longer answers, smoke, low batteries, an electricity peak, and your custom chips coloured orange or red. The most
   serious comes first. Each card says what and where — and since when, for doors, windows and locks — and a tap opens the same
   list as the chip did. **Two cards act on the spot**: an unlocked lock has a *Lock* button, and lights (when you raise them to
-  a card) have *Turn off* or *Turn everything off* — never a button to unlock, and none when lights are *normally on*. With
-  nothing to report, a green line says *All is well*, followed by what was checked: *Locks locked · Doors and windows closed ·
-  Lights off* — only what is true, and only for what the house has.
-- **Information chips** for everything else: one quiet chip per subject (lights on, blinds open, power, collections…), each
+  a card) have *Turn off* or *Turn all off* — never a button to unlock, and none when lights are *normally on*. With
+  nothing to report, a green line says *All is well*, followed by what was checked: *Locks secured · Doors and windows closed ·
+  Lights off* — only what is true, and only for what the house has. As long as a lock has not confirmed, an alerting door or
+  window is open, or Home Assistant does not answer, the line stays grey and says less. A lock that does not answer has its card,
+  with its last known state, and no *Lock* button.
+- **Quiet chips** for everything else: one quiet chip per subject (lights on, blinds open, power, collections…), each
   with its icon in a coloured dot — yellow for lights, blue for blinds, green for electricity — and its own tap: *9 on* opens
-  the list of lights with *Turn everything off*. They fit on two rows; a *+N* chip opens the rest. *No smoke* is never shown:
+  the list of lights with *Turn all off*. They fit on two rows; a *+N* chip opens the rest. *No smoke* is never shown:
   smoke only matters when detected, and it is then a red card.
 - **Cards that follow the day**: one list of cards per time of day — morning, day and evening to start with, and as many
   others as you add.
 
-With *By priority* on, the card **Home by priority** appears right below (also in the *Home* sub-menu). It has three parts.
+With *By priority* on, a group **Home by priority** appears right below, with three cards (also in the *Home* sub-menu).
 
-**1. What counts as "Needs attention".** One row per kind of chip, with two choices:
+**1. Needs attention.** One row per kind of chip, with two choices:
 
 | Choice | Values |
 |---|---|
-| Where it shows | *Red alert*, *Needs attention (amber)*, *Information line* or *Hidden* |
+| Where it shows | *Red alert*, *Needs attention (amber)*, *Quiet chip* or *Hidden* |
 | After how long | right away, or after 2, 5, 10, 15, 30 or 60 minutes |
 
 The kinds are smoke and carbon monoxide, unlocked lock, doors, windows, lights, blinds and curtains, low batteries, offline
 devices, vacuum maintenance, electricity peak, weather alert, waste collection and electricity. To start with nothing changes:
-doors and windows become a card after 5 minutes, lights and blinds stay on the information line, smoke is red. A lock that is
-jammed or a peak in progress stay red even when set to *amber*. A delay on batteries, offline devices or weather starts again
+doors and windows become a card after 5 minutes, lights and blinds stay quiet chips, smoke is red. A lock that is
+jammed or a peak in progress stay red even when set to *amber*. Smoke, waste collection and electricity have no delay: the first
+must never wait, the other two are always there. A delay on batteries, offline devices or weather starts again
 when the app restarts, because those have no known start time.
 
-**2. Which doors and windows alert.** Each door and window of your rooms has an *alert* switch. To start with, windows and the
-doors that lead outside alert (a room or a name that says entrance, hall, garage, patio, garden, front, back…); an inside door,
-a fridge, a washer or a cupboard does not, and stays among the information chips when open.
+<img src="docs/screenshots/web-card-attention.png" width="640" alt="Web page — Needs attention: one row per kind of chip, with where it shows and after how long; below, the folded list of doors and windows that alert">
 
-**3. The cards.** Pick a time of day, then, for each card: switch it on or off, drag ⠿ or tap ▲▼ to reorder (the arrows work
+**2. Doors and windows that alert.** Each door and window of your rooms has an *alert* switch. To start with, windows and the
+doors that lead outside alert (a room or a name that says entrance, hall, garage, patio, garden, front, back…), as well as garage
+doors and gates; an inside door, a fridge, a washer or a cupboard does not, and stays a quiet chip when open. The list is folded;
+its summary says how many alert.
+
+**3. Times of day and cards.** Pick a time of day, then, for each card: switch it on or off, drag ⠿ or tap ▲▼ to reorder (the arrows work
 on a phone, where dragging does not), choose its **size** and press **Adjust** to choose when it shows and what it shows.
 
 **Times of day are yours.** You start with morning (5 a.m.), day (10 a.m.) and evening (7 p.m.). *＋ Add* creates another one —
@@ -765,50 +797,53 @@ next to the card's name.
 | A room | when a light is on there; when someone is there (and for five minutes after) |
 
 *On motion* looks at the motion and presence sensors of the rooms the cameras are in, not at the image: a camera whose room
-has no such sensor never shows with that condition. A hidden card gives its place to its neighbours, and a card never appears
-or disappears while someone is touching the screen. Weather and Calendar only pair up side by side when neither has a condition.
+has no such sensor never shows with that condition. A condition your house cannot meet is greyed out, with what is missing (*no
+power sensor*, *no doorbell*…), and a card that has nothing to show says why. A hidden card gives its place to its neighbours; a
+card that has to appear or disappear waits until the screen has not been touched for three seconds. Weather and Calendar only pair
+up side by side when neither has a condition.
 
 | Card | What *Adjust* offers |
 |---|---|
 | Birthday of the day, Family messages, Shortcuts, Tool previews | — |
 | Weather | forecast: none, 3 or 5 days |
 | Calendar | today, today and tomorrow, the next 7 days or everything; number of events (3 to 10) |
-| For the night | the bedtime-scene button, the *Turn everything off* button, a reminder of unlocked locks |
-| Favourites, Cameras | which devices or cameras (the same choice as their own card under *Home → Cards*) |
+| For the night | the bedtime-scene button, the *Turn all off* button, a reminder of unlocked locks |
+| Favourites, Cameras | which devices or cameras (the same choice as their own card under *Home → Cards*); like *Tool previews*, they need the rooms on the left of the screen |
 | Electricity | current power, meter consumption; a tap opens the electricity window |
 | Now playing | only when something is playing; a tap shows the posters |
 | News | number of headlines (2, 4, 6 or 8) and which feeds |
 | A room (added) | which groups of devices: lights, plugs and switches, climate, blinds, locks, others |
-| A device, a camera (added) | — |
+| A device (added) | — |
+| A camera (added) | when it shows |
 
 - **Weather and Calendar are two cards.** Next to each other in the list and both full width, they sit side by side as before;
   apart, each takes the full width. A plan saved by an earlier version keeps the calendar right after the weather.
 - **Add a room, a device or a camera** with the three *＋ Add* menus, as many as you like. A room card shows the room's name
   (a tap opens the room) and its devices as tiles. Devices added one after the other share one row of tiles; cameras, one row
-  of thumbnails. A device already on screen is not repeated.
+  of thumbnails. The same device can be on several cards: each one follows its state. When a room or a device is deleted, its card
+  leaves the list.
 - **Size**: *Full width*, *Half width* or *One third*. Smaller cards that follow each other share a row — two halves, three
   thirds — with the same height and the same top line. The last card of a row that is not full stretches to fill it, and a
-  card that hides itself (*Now playing* when nothing plays) leaves its place to its neighbours.
-- **News** shows the latest headlines of the *This morning* feeds, all feeds together, in two columns: the image, the feed's
-  name, the title and its age. A story repeated by two feeds shows once; one without an image gets a tile with the feed's
+  card that hides itself (no birthday, *Now playing* when nothing plays) leaves its place to its neighbours.
+- **News** shows the latest headlines of the *This morning* feeds, all feeds together, in two columns — one when the card is
+  narrower, with a smaller image: the image, the feed's name, the title and its age. A story repeated by two feeds shows once; one without an image gets a tile with the feed's
   initial. Tap a story to read its summary; **More news** opens a *News* window with all the stories of your feeds, without
   the morning texts. The feeds themselves are still set under *Tools & media → This morning*.
 - **▶ Preview on the tablet** shows the selected time of day for two minutes, whatever the hour, with a small *Preview* label;
   changing a setting meanwhile redraws it, and the screen does not go to sleep. The tablet then returns to the real time of day.
 - *Always keep the same order of cards* keeps the cards of *Day* from morning to night (or of the first time of day, if you
-  removed *Day*). *Back to the original settings* forgets
-  everything in this card.
+  removed *Day*). *Back to the original settings* asks for a confirmation, then forgets everything in these three cards.
 
 What *Adjust* and *Size* set — condition included — applies all day; only the order and the presence of the cards change with the time of day. It
-combines with either layout and any skin. The classic home screen stays the default.
+combines with either way of navigating and any skin. The classic home screen stays the default.
 
 | By priority, in the evening | By priority, fixed order |
 |---|---|
-| <img src="docs/screenshots/home-priority.png" alt="Home screen by priority in the evening: three attention cards, the information chips and the For the night card"> | <img src="docs/screenshots/home-priority-day.png" alt="Home screen by priority with the fixed order: attention cards, information chips, family messages, weather and calendar"> |
+| <img src="docs/screenshots/home-priority.png" alt="Home screen by priority in the evening: three attention cards, the quiet chips and the For the night card"> | <img src="docs/screenshots/home-priority-day.png" alt="Home screen by priority with the fixed order: attention cards, quiet chips, family messages, weather and calendar"> |
 
-| Cards of different sizes | The settings card |
+| Cards of different sizes | The settings |
 |---|---|
-| <img src="docs/screenshots/home-priority-cards.png" alt="Home screen by priority: electricity and now playing side by side, weather, calendar and For the night in thirds, then the news in two columns"> | <img src="docs/screenshots/web-card-priority.png" alt="Web page — Home by priority: time of day, preview button, and the cards with their size, Adjust button and switch"> |
+| <img src="docs/screenshots/home-priority-cards.png" alt="Home screen by priority: electricity and now playing side by side, weather, calendar and For the night in thirds, then the news in two columns"> | <img src="docs/screenshots/web-card-priority.png" alt="Web page — Times of day and cards: time of day, preview button, and the cards with their arrows, size, Adjust button and switch"> |
 
 ### Skins
 
@@ -825,8 +860,8 @@ The structure stays the same (only Cockpit moves the chips under the header and 
 - **Neon**: a very dark background, outlined tiles and cards; a device that is on glows in the theme's colour (e.g. orange for
   Halloween or Autumn). Monospaced clock and temperatures, easy to read in the evening.
 - **Cockpit**: an instrument panel. The chips become a panel of **warning lamps** in identical cells across the full width:
-  *Lights*, *Locks*, *Doors*, *Windows* and *Smoke* always keep their place, unlit when all is well, amber or red otherwise. The
-  weather card shows three **needle dials**: outside temperature, the home's power in kW (the wind when no power sensor is chosen)
+  *Lights*, *Locks*, *Doors*, *Windows* and *Smoke* keep their place on the classic home screen, unlit when all is well, amber or
+  red otherwise (on the home screen by priority, only what there is to see shows). The weather card shows three **needle dials**: outside temperature, the home's power in kW (the wind when no power sensor is chosen)
   and humidity. Lights, plugs and fans are **toggle switches** with an indicator lamp; the clock uses **seven-segment digits**;
   scenes and scripts are large square buttons; cards and tiles have cut corners, amber for what is on and cyan for the rest. In
   control windows, a light, a blind or the volume is set with a **lever** in a graduated slot, and a thermostat with a graduated
@@ -860,7 +895,7 @@ Pastel and Neon follow the active theme (or wallpaper): changing it changes thei
 |---|---|
 | <img src="docs/screenshots/cockpit-light.png" alt="Cockpit skin: a light set with a lever in a graduated slot"> | <img src="docs/screenshots/cockpit-thermostat.png" alt="Cockpit skin: a thermostat with a graduated scale and a pointer"> |
 
-Choose it in the tablet's settings (*Display → Appearance*), on the web page (*Appearance*), or with the **Skin** select in
+Choose it in the tablet's settings (*Appearance*), on the web page (*Appearance*), or with the **Skin** select in
 Home Assistant.
 
 **Night skin**: optionally pick a second skin and a time range (default 19:00–07:00), for example Paper by day and Neon in the
@@ -874,7 +909,7 @@ The tablet runs a small web server (port **8080**). Open the address shown in th
 <img src="docs/screenshots/web-home.png" width="860" alt="Web page — the Home section">
 
 A **menu on the left** lists nine sections in three groups; on a phone it becomes a drop-down list. Each section is a single
-column of settings: the name on the left, the value on the right. Choosing several things never uses plain checkboxes:
+column of settings: the name on the left, the value on the right (below it on a phone). Choosing several things never uses plain checkboxes:
 - **toggle chips** for short lists (calendars, shopping lists, holidays of the automatic theme, *Now playing* players): tap a
   chip to turn it on or off;
 - **tokens with a search field** for long lists (people and presence sensors, electricity sensors, weather-alert sensors,
@@ -887,7 +922,7 @@ Long explanations sit behind *Learn more*.
 
 | Toggle chips and tokens | Switches by room |
 |---|---|
-| <img src="docs/screenshots/web-home.png" alt="Web page — who's home as tokens, calendars as toggle chips"> | <img src="docs/screenshots/web-card-overview.png" alt="Web page — whole-house overview, switches by room"> |
+| <img src="docs/screenshots/web-home.png" alt="Web page — who's home as tokens, calendars as toggle chips"> | <img src="docs/screenshots/web-card-overview.png" alt="Web page — whole-house overview: a filter per kind, the devices room by room, and the normal state of the chips"> |
 
 | Custom chip: states, icon and colour | This morning: sources and suggestions |
 |---|---|
@@ -903,26 +938,26 @@ alerts*…); opening another section folds the previous one. A link scrolls to i
 
 A page opened while the tablet was restarting used to list only part of the devices (lights, locks and blinds, but no doors,
 windows or smoke detectors, which are recognised by their state). It now completes those lists by itself as soon as the tablet
-has the states.
+has the states — never while you are typing.
 
 **Content**
 - **Rooms**: add, rename, delete and reorder rooms (drag ⠿ or ▲▼). For the selected room, search all your Home Assistant devices
   by name, area or type, add them with one click, reorder them, rename them for the tablet, and show hidden/diagnostic entities if needed.
   **Import HA areas** creates rooms from your areas automatically. **Floors** sets the order of the floors the home screen
-  groups the rooms by. **Now playing** (the card at the top of a room, the thumbnail in the top bar, the poster search and its optional keys, its
-  players and what happens after a pause) is here too.
-- **Home**: everything about the main page, in five groups. **Layout** — the home screen layout (classic or by priority) and,
-  with *By priority*, the *Home by priority* card. **Cards** — weather, calendar (and the birthday calendar), favourites,
+  groups the rooms by.
+- **Home**: everything about the main page, in groups. **Layout** — the home screen layout (classic or by priority) and,
+  with *By priority*, the group **Home by priority** — needs attention, doors and windows that alert, times of day and cards.
+  **Cards** — weather, calendar (and the birthday calendar), favourites,
   cameras, tool previews and shortcuts (one table: placement, launch sequence and check afterwards). **Chips** — the
   whole-house overview (which devices count, and the normal state), home health (the low-battery, offline and
   vacuum-maintenance chips), collections, electricity (with the Cockpit dial's red zone), weather alerts and radar, and custom
   chips. **Header** — who's home. **Messages** — family messages.
 - **Tools & media**: **Tools** — shopping and to-do lists, favourite timers, This morning, sports and **tracked appliances**
   (3D printer, washer, oven…) — and **Media** — music (the Music Assistant speakers offered, and the server token for the
-  queue) and Now playing (posters, TV channels, log, which players count).
+  queue) and Now playing (posters and their optional keys, TV channels, log, which players have a card and count).
 
 **Tablet**
-- **Appearance**: language, layout, skin and night skin, the sections shown, *Rooms and clock* (group devices by category, show the time and the battery) and the background (theme or wallpaper, your photo).
+- **Appearance**: language, navigation, skin and night skin, the sections shown, *Rooms and clock* (group devices by category, show the time and the battery) and the background (theme or wallpaper, your photo).
 - **Screen & sleep**: brightness, sleep delay, wake on motion (front camera, or Home Assistant presence sensors), brightness by room
   (the screen dims when the lights of its room are all off), and the screen saver (including the Immich photo frame).
 - **Alerts & sounds**: safety first — **Safety alarms** (smoke, carbon monoxide, water leak, and the test), **Locks** (confirm before
@@ -935,8 +970,9 @@ the feed answered) that you drag to reorder and open to edit; suggestions are gr
 
 **System**
 - **Connection**: Home Assistant address and token, demo mode, and MQTT.
-- **Access & backups**: PIN, export and restore. The tablet also keeps an **automatic copy of the configuration every week**
-  (the last six, without the token, the passwords or the PIN); download or restore one, or make one right away.
+- **Access & backups**: PIN (the first one is chosen on the tablet), export and restore. The tablet also keeps an **automatic copy
+  of the configuration every week** (the last six, without the token, the passwords or the PIN); download or restore one, or make
+  one right away.
 - **About**: version, GitHub links, tablet and Home Assistant information, and **updates** (check, install, upload an APK).
 
 | Rooms | Tools & media |
@@ -978,9 +1014,9 @@ sounds and quiet hours), **Connection**, **Access** (web page, PIN, kiosk mode) 
 (tracked appliances, wake sensors, the lights of the room, calendars) is set on the web page. A setting that depends on a switch (quiet-hours times, alert trigger and duration)
 only shows when that switch is on; on the web page it is greyed out.
 
-| Rooms | Display |
+| Rooms | Appearance |
 |---|---|
-| <img src="docs/screenshots/settings-rooms.png" alt="Settings — rooms"> | <img src="docs/screenshots/settings-display.png" alt="Settings — display"> |
+| <img src="docs/screenshots/settings-rooms.png" alt="Settings — rooms"> | <img src="docs/screenshots/settings-display.png" alt="Settings — appearance: language, skin, navigation, home and night skin"> |
 
 | Alerts | Connection |
 |---|---|
@@ -1039,14 +1075,15 @@ reacts to touch, but nothing leaves the tablet. Your own configuration is kept a
 
 ### Backup and restore
 
-In the web page (*Security & backups → Backup*), **Export configuration** downloads a JSON file with your rooms, devices, custom names,
-order, home screen and display settings. Secrets are excluded unless you tick the box. **Restore a backup…** applies such a file:
-handy after a reinstall or to set up a second tablet.
+In the web page (*Access & backups*), **Export configuration** downloads a JSON file with your rooms, devices, custom names,
+order, home screen and display settings. Secrets are excluded unless you tick the box, which takes a PIN on the tablet. **Restore a
+backup…** applies such a file: handy after a reinstall or to set up a second tablet. Without a PIN, a backup that sends a saved token
+or password to another machine makes the tablet forget it, and the backup's own PIN only applies to a tablet that is still empty.
 
 ### Languages
 
 The interface, the web page and the MQTT entity names are available in **English** and **French**. By default TileHouse follows the
-tablet's language; you can force one in *Display → Language*.
+tablet's language; you can force one in *Appearance → Language*.
 
 ---
 
@@ -1099,6 +1136,9 @@ TileHouse reopens by itself once the update is installed.
 - **Wake on motion** is off by default. When you turn it on, the front camera's frames are compared in memory at very low resolution
   and thrown away: nothing is recorded, saved or sent.
 - The web page requires the **PIN** when one is set (5 wrong attempts lock it for a while). Use a PIN on any shared network.
+- **Without a PIN**, anyone on your Wi‑Fi can open the page, but not take your tokens and passwords out of the tablet: they cannot
+  be exported; changing the address of Home Assistant, MQTT, Immich or Music Assistant to another machine asks for its token or
+  password again, so a saved one is never sent elsewhere; and the first PIN can only be chosen on the tablet.
 - The web page only accepts JSON requests from itself (basic CSRF protection) and can only be embedded in a frame by Home Assistant.
 - A web page left open follows app updates: it notices the new version and reloads by itself (or offers a *Reload the page* button
   if you are typing), and says so while the tablet restarts. The version stamp it reads is the only thing, with the translations,
@@ -1116,6 +1156,7 @@ TileHouse was written for old tablets with little memory:
 - Large responses are parsed in a streaming way and trimmed; the full device list is only loaded while you edit rooms.
 - Snapshots are decoded at screen size in RGB_565, and only refreshed while visible.
 - The video player is only loaded when you open a live view, and released when you close it.
+- While the screen saver is shown, the dashboard underneath is not drawn, and the radar redraws only the sector it sweeps.
 
 ---
 
@@ -1144,7 +1185,7 @@ then build with `./gradlew assembleRelease -Pdistribution`.
 The version is set in [`app/build.gradle.kts`](app/build.gradle.kts) (`appVersion`); the version code is derived from it.
 
 **Tests**: `./gradlew testReleaseUnitTest` runs the unit tests on your computer, without a tablet (news-feed parser, notification
-parsing, time ranges, translations, and a readability check of every skin). GitHub runs them and builds the app on every push
+parsing, time ranges, devices that do not answer, translations of every text, and a readability check of every skin). GitHub runs them and builds the app on every push
 ([`.github/workflows/build.yml`](.github/workflows/build.yml)).
 
 **Code layout**: `MainActivity.kt` holds the dashboard's state, life cycle, navigation and sleep; its features live next to it in

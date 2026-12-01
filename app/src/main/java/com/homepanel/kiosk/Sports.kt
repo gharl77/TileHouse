@@ -106,30 +106,69 @@ object Sports {
 
 /**
  * Relevé de ce que les lecteurs annoncent (titre, application, série…) et d'où est venue l'affiche. Sert à comprendre
- * pourquoi une affiche manque. Gardé sur la tablette (les 80 derniers titres différents), montré sur la page web.
+ * pourquoi une affiche manque, et à refuser une mauvaise. Chaque titre est noté quand il commence, même si personne ne
+ * regarde son affiche ; l'affiche n'est cherchée que lorsqu'on l'affiche, ou sur demande depuis la page web. Gardé sur la
+ * tablette (les 150 derniers titres différents).
  */
 object PlayLog {
-    private const val MAX = 80
+    private const val MAX = 150
+    private const val REPLAY = "replay"
     private var entries: JSONArray? = null
+    /** Titre noté en dernier pour chaque lecteur. */
+    private val last = HashMap<String, String>()
 
     private fun prefs() = App.instance.getSharedPreferences("playlog", 0)
     private fun all(): JSONArray = entries ?: (try { JSONArray(prefs().getString("log", "[]")) } catch (_: Exception) { JSONArray() }).also { entries = it }
+    private fun key(e: EntityState, w: Posters.What) = e.id + "|" + w.title + "|" + w.series
 
-    fun record(e: EntityState, w: Posters.What, source: String) {
+    /** Un lecteur joue : son titre est noté s'il vient de changer. */
+    fun note(e: EntityState) {
+        if (e.state != "playing") return
+        val w = Posters.what(e)
+        // L'image que donne Home Assistant se sait tout de suite ; une recherche, elle, attend d'être utile.
+        if (last[e.id] != key(e, w)) put(e, w, if (e.attrs.str("entity_picture").isNotEmpty()) "Home Assistant" else null, "")
+    }
+
+    /** L'affiche de ce titre vient de [source] ; [image] est son adresse, si elle est publique. */
+    fun record(e: EntityState, w: Posters.What, source: String, image: String = "") = put(e, w, source, image)
+
+    private fun put(e: EntityState, w: Posters.What, source: String?, image: String) {
         if (App.instance.config.demo || w.title.isEmpty() && w.series.isEmpty()) return
-        val a = e.attrs
-        val key = e.id + "|" + w.title + "|" + w.series
+        val key = key(e, w)
         val old = all()
-        if (old.optJSONObject(0)?.let { it.optString("key") == key && it.optString("source") == source } == true) return
-        val keep = JSONArray()
-        keep.put(JSONObject().put("key", key).put("at", System.currentTimeMillis()).put("player", e.name).put("app", w.app)
-            .put("title", w.title).put("series", w.series).put("artist", w.artist).put("type", a.str("media_content_type"))
-            .put("contentId", w.contentId.take(80)).put("channel", w.channel.ifEmpty { a.str("media_channel") }).put("source", source).put("search", Posters.searchKey(w)))
+        val before = (0 until old.length()).mapNotNull { old.optJSONObject(it) }.firstOrNull { it.optString("key") == key }
+        // Recherche demandée depuis la page web pour un titre passé : sa ligne est complétée, là où elle est.
+        if (e.attrs.optBoolean(REPLAY)) {
+            val line = before ?: return
+            line.put("source", source.orEmpty()).put("image", image.takeIf { it.startsWith("https://") }.orEmpty())
+            prefs().edit().putString("log", old.toString()).apply()
+            return
+        }
+        val current = last[e.id] == key
+        val from = source ?: before?.optString("source").orEmpty()
+        val pic = image.takeIf { it.startsWith("https://") } ?: if (source == null) before?.optString("image").orEmpty() else ""
+        if (current && before != null && before.optString("source") == from && before.optString("image") == pic) return
+        last[e.id] = key
+        val entry = entry(key, if (current && before != null) before.optLong("at") else System.currentTimeMillis(), e, w).put("source", from).put("image", pic)
+        val keep = JSONArray().put(entry)
         for (i in 0 until old.length()) { val o = old.optJSONObject(i) ?: continue; if (o.optString("key") != key && keep.length() < MAX) keep.put(o) }
         entries = keep
         prefs().edit().putString("log", keep.toString()).apply()
     }
 
-    fun json(): JSONArray = all()
-    fun clear() { entries = JSONArray(); prefs().edit().remove("log").apply() }
+    private fun entry(key: String, at: Long, e: EntityState, w: Posters.What): JSONObject = JSONObject().put("key", key).put("at", at).put("id", e.id).put("player", e.name).put("app", w.app)
+        .put("title", w.title).put("series", w.series).put("artist", w.artist).put("type", e.attrs.str("media_content_type")).put("appId", e.attrs.str("app_id")).put("class", e.attrs.str("device_class"))
+        .put("contentId", w.contentId.take(80)).put("channel", w.channel.ifEmpty { e.attrs.str("media_channel") }).put("search", Posters.searchKey(w))
+
+    /** Le lecteur tel qu'il était pour la ligne [o] du relevé : de quoi chercher son affiche après coup. */
+    fun replay(o: JSONObject): EntityState = EntityState(o.optString("id").ifEmpty { o.optString("key").substringBefore('|') }, "off", JSONObject().put(REPLAY, true)
+        .put("friendly_name", o.optString("player")).put("media_title", o.optString("title")).put("media_series_title", o.optString("series")).put("media_artist", o.optString("artist"))
+        .put("media_content_type", o.optString("type")).put("media_content_id", o.optString("contentId")).put("app_name", o.optString("app")).put("app_id", o.optString("appId")).put("device_class", o.optString("class")))
+
+    /** Ligne du relevé de clé [key], ou null. */
+    fun find(key: String): JSONObject? = all().let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) }.firstOrNull { it.optString("key") == key } }
+
+    /** En démo, la page montre une maison fictive : le vrai relevé ne s'y voit pas, et ne s'y efface pas. */
+    fun json(): JSONArray = if (App.instance.config.demo) JSONArray() else all()
+    fun clear() { if (App.instance.config.demo) return; entries = JSONArray(); last.clear(); prefs().edit().remove("log").apply() }
 }

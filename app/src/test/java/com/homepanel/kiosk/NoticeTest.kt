@@ -35,7 +35,7 @@ class NoticeTest {
     }
 
     @Test fun clearRequest() {
-        assertTrue(Notice.parse("""{"message":"clear_notification","tag":"leon"}""").isClear)
+        assertTrue(Notice.parse("""{"message":"clear_notification","tag":"robot"}""").isClear)
         assertTrue(Notice.parse("CLEAR_NOTIFICATION").isClear)
         assertFalse(Notice.parse("Bonjour").isClear)
     }
@@ -46,6 +46,6 @@ class NoticeTest {
 
     @Test fun remoteImagesAreRefused() {
         assertEquals(null, Notice.parse("""{"message":"x","image":"https://exemple.com/a.jpg"}""").image)
-        assertEquals("camera.salon", Notice.parse("""{"message":"x","image":"camera.salon"}""").image)
+        assertEquals("camera.porche", Notice.parse("""{"message":"x","image":"camera.porche"}""").image)
     }
 }

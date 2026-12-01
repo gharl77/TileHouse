@@ -95,9 +95,6 @@ object Energy {
         return out
     }
 
-    /** Hausse d'un compteur sur la période couverte par [points] (zéro s'il a été remis à zéro). */
-    fun increase(points: List<Point>): Double? = if (points.size < 2) null else maxOf(0.0, points.last().v - points.first().v)
-
     /** Minimum et maximum d'une série. */
     fun range(points: List<Point>): Pair<Double, Double> = (points.minOfOrNull { it.v } ?: 0.0) to (points.maxOfOrNull { it.v } ?: 0.0)
 

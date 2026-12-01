@@ -1,6 +1,7 @@
 package com.homepanel.kiosk
 
 import android.content.Context
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -43,6 +44,8 @@ class ConfigStore(ctx: Context) {
     private fun secret(k: String): String = synchronized(secretCache) {
         secretCache.getOrPut(k) { SecretBox.decrypt(p.getString(k, "") ?: "") }
     }
+    /** Ce secret est-il enregistré ? Même en démo, où il ne sert pas. */
+    fun hasSecret(k: String) = secret(k).isNotEmpty()
     private fun setSecret(k: String, v: String) {
         synchronized(secretCache) { secretCache[k] = v }
         p.edit().putString(k, SecretBox.encrypt(v)).apply()
@@ -112,7 +115,7 @@ class ConfigStore(ctx: Context) {
         if (key.isNotEmpty()) wallpaper = key
     }
     /**
-     * Disposition de l'écran : "classic" (accueil avec les pièces, outils en haut) ou "side" (navigation latérale :
+     * Disposition de l'écran : "classic" (pièces sur l'accueil, outils en haut) ou "side" (pièces à gauche de l'écran :
      * pièces à gauche, caméra et lecteurs côte à côte).
      */
     var layout: String
@@ -150,7 +153,7 @@ class ConfigStore(ctx: Context) {
     /** Affiches refusées à la main : clés de recherche ([Posters.searchKey]) pour lesquelles on ne cherche plus d'affiche. */
     var posterRejected: Set<String>
         get() = try { JSONArray(p.getString("posterRejected", "[]")).let { a -> (0 until a.length()).map { a.optString(it) }.toSet() } } catch (_: Exception) { emptySet() }
-        set(v) = p.edit().putString("posterRejected", JSONArray(v.filter { it.isNotBlank() }.take(300)).toString()).apply()
+        set(v) = p.edit().putString("posterRejected", JSONArray(v.filter { it.isNotBlank() }.toList().takeLast(300)).toString()).apply()
     /** Accueil par priorité : options des cartes (voir [HomeFlow.Options]). */
     var homeCardOptions: String
         get() = p.getString("homeCardOptions", "") ?: ""
@@ -463,10 +466,6 @@ class ConfigStore(ctx: Context) {
     var nowPlayingShown: List<String>
         get() = if (demo) emptyList() else csv("nowPlayingShown")
         set(v) = p.edit().putString("nowPlayingShown", v.joinToString(",")).apply()
-    /** Minutes pendant lesquelles la carte « En lecture » reste après une pause ; 0 = elle disparaît, -1 = tant que dure la pause. */
-    var nowPlayingPause: Int
-        get() = p.getInt("nowPlayingPause", 10)
-        set(v) = p.edit().putInt("nowPlayingPause", if (v < 0) -1 else v.coerceAtMost(240)).apply()
     /** Lecteurs qui ne font pas de carte « En lecture » (les autres lecteurs des pièces en font une). */
     var nowPlayingHidden: List<String>
         get() = if (demo) emptyList() else csv("nowPlayingHidden")
@@ -541,19 +540,9 @@ class ConfigStore(ctx: Context) {
         get() = p.getInt("lastRoom", 0)
         set(v) = p.edit().putInt("lastRoom", v).apply()
 
-    var exposeEnabled: Boolean
-        get() = p.getBoolean("expose", true)
-        set(v) = p.edit().putBoolean("expose", v).apply()
     var deviceName: String
         get() = p.getString("deviceName", "Tablette TileHouse") ?: "Tablette TileHouse"
         set(v) = p.edit().putString("deviceName", v).apply()
-    /** Webhook obtenu à l'enregistrement mobile_app, et l'adresse HA correspondante. */
-    var webhookId: String
-        get() = p.getString("webhook", "") ?: ""
-        set(v) = p.edit().putString("webhook", v).apply()
-    var webhookUrl: String
-        get() = p.getString("webhookUrl", "") ?: ""
-        set(v) = p.edit().putString("webhookUrl", v).apply()
 
     // --- Mode démo : maison fictive en mémoire, la vraie configuration n'est jamais modifiée.
     var demo: Boolean
@@ -633,8 +622,16 @@ class ConfigStore(ctx: Context) {
         get() = p.getBoolean("mqttOn", true)
         set(v) = p.edit().putBoolean("mqttOn", v).apply()
     var mqttHost: String
-        get() = p.getString("mqttHost", null) ?: android.net.Uri.parse(url).host ?: ""
+        get() = p.getString("mqttHost", null) ?: url.toHttpUrlOrNull()?.host ?: ""
         set(v) = p.edit().putString("mqttHost", v).apply()
+    /**
+     * Sans adresse à eux, MQTT et Music Assistant suivent Home Assistant. Avant qu'il change de machine, ils gardent celle
+     * d'aujourd'hui : leur mot de passe ne part pas vers la nouvelle.
+     */
+    fun keepAddresses() {
+        if (hasSecret("mqttPass") && p.getString("mqttHost", null) == null) mqttHost = mqttHost
+        if (hasSecret("musicToken") && musicUrl.isBlank()) musicUrl = Music.serverUrl("", url)
+    }
     var mqttPort: Int
         get() = p.getInt("mqttPort", 1883)
         set(v) = p.edit().putInt("mqttPort", v).apply()
@@ -737,7 +734,7 @@ class ConfigStore(ctx: Context) {
                 .put("weather", weatherEntity).put("calendars", JSONArray(calendars))
                 .put("persons", JSONArray(persons)).put("recycleCalendar", recycleCalendar).put("wasteCalendar", wasteCalendar)
                 .put("peakCalendar", peakCalendar).put("peakReminder", peakReminder).put("weatherAlerts", JSONArray(weatherAlerts))
-                .put("shortcuts", JSONArray(shortcuts)).put("shortcutRooms", shortcutRooms).put("customChips", customChips).put("morningSources", morningSources).put("timerPresets", timerPresets).put("todoLists", JSONArray(todoLists)).put("showNowPlaying", showNowPlaying).put("nowPlayingHidden", JSONArray(nowPlayingHidden)).put("nowPlayingShown", JSONArray(nowPlayingShown)).put("nowPlayingPause", nowPlayingPause)
+                .put("shortcuts", JSONArray(shortcuts)).put("shortcutRooms", shortcutRooms).put("customChips", customChips).put("morningSources", morningSources).put("timerPresets", timerPresets).put("todoLists", JSONArray(todoLists)).put("showNowPlaying", showNowPlaying).put("nowPlayingHidden", JSONArray(nowPlayingHidden)).put("nowPlayingShown", JSONArray(nowPlayingShown))
                 .put("summaryHidden", JSONArray(summaryHidden)).put("summaryShown", JSONArray(summaryShown)).put("energySensors", JSONArray(energySensors)).put("musicPlayers", JSONArray(musicPlayers)).put("hiddenSections", JSONArray(hiddenSections)).put("homeFavorites", JSONArray(homeFavorites)).put("homeCameras", JSONArray(homeCameras)).put("previewsOff", JSONArray(previewsOff)).put("sportSensors", JSONArray(sportSensors))
                 .put("morningStart", morningStart).put("morningEnd", morningEnd)
                 .put("recycleKeyword", recycleKeyword).put("wasteKeyword", wasteKeyword).put("floorOrder", JSONArray(floors.map { it.id })))
@@ -750,9 +747,25 @@ class ConfigStore(ctx: Context) {
         return o
     }
 
-    /** Applique une sauvegarde. Lève une exception si le fichier n'est pas reconnu. */
-    fun importJson(o: JSONObject) {
+    /**
+     * Applique une sauvegarde. Lève une exception si le fichier n'est pas reconnu. [trusted] : demandé par quelqu'un qui connaît
+     * le code PIN. Sinon (pas de code), un secret déjà enregistré est oublié si la sauvegarde envoie son adresse vers une autre
+     * machine sans le redonner, et le code PIN de la sauvegarde ne compte que sur une tablette encore vide.
+     */
+    fun importJson(o: JSONObject, trusted: Boolean = true) {
+        val empty = listOf("token", "mqttPass", "immichKey", "musicToken").none { hasSecret(it) }
         require(o.optString("format") == "homepanel-config") { "Ce fichier n'est pas une sauvegarde de l'app." }
+        // D'abord les secrets qui partiraient ailleurs, ensuite seulement les adresses : jamais l'ancien avec la nouvelle.
+        if (!trusted) {
+            val d = o.optJSONObject("display"); val given = o.optJSONObject("secrets")
+            val newUrl = o.optJSONObject("connection")?.str("url").orEmpty().ifEmpty { url }
+            if (Guard.moves(url, newUrl, saved = true, given = false)) keepAddresses()
+            fun forget(k: String, from: String, to: String) { if (Guard.moves(from, to, hasSecret(k), given?.str(k).orEmpty().isNotEmpty())) setSecret(k, "") }
+            forget("token", url, newUrl)
+            forget("mqttPass", mqttHost, o.optJSONObject("mqtt")?.str("host").orEmpty())
+            forget("immichKey", immichUrl, d?.str("immichUrl").orEmpty())
+            forget("musicToken", Music.serverUrl(musicUrl, url), Music.serverUrl(if (d != null && d.has("musicUrl")) d.str("musicUrl") else musicUrl, newUrl))
+        }
         o.optJSONArray("rooms")?.let { val r = parseRooms(it); rooms.clear(); rooms.addAll(r); saveRooms() }
         o.optJSONObject("display")?.let { d ->
             if (d.has("theme")) theme = d.str("theme")
@@ -844,7 +857,6 @@ class ConfigStore(ctx: Context) {
             h.optJSONArray("summaryHidden")?.let { a -> summaryHidden = (0 until a.length()).map { a.getString(it) } }
             h.optJSONArray("summaryShown")?.let { a -> summaryShown = (0 until a.length()).map { a.getString(it) } }
             h.optJSONArray("nowPlayingShown")?.let { a -> nowPlayingShown = (0 until a.length()).map { a.getString(it) } }
-            if (h.has("nowPlayingPause")) nowPlayingPause = h.optInt("nowPlayingPause", 10)
             h.optJSONArray("nowPlayingHidden")?.let { a -> nowPlayingHidden = (0 until a.length()).map { a.getString(it) } }
             h.optJSONArray("energySensors")?.let { a -> energySensors = (0 until a.length()).map { a.getString(it) } }
             h.optJSONArray("musicPlayers")?.let { a -> musicPlayers = (0 until a.length()).map { a.getString(it) } }
@@ -871,7 +883,7 @@ class ConfigStore(ctx: Context) {
         o.optJSONObject("secrets")?.let { s ->
             if (s.str("token").isNotEmpty()) token = s.str("token")
             if (s.str("mqttPass").isNotEmpty()) mqttPass = s.str("mqttPass")
-            if (s.has("pin")) pin = s.str("pin")
+            if (s.has("pin") && (trusted || empty)) pin = s.str("pin")
             if (s.str("immichKey").isNotEmpty()) immichKey = s.str("immichKey")
             if (s.str("musicToken").isNotEmpty()) musicToken = s.str("musicToken")
             if (s.str("tmdbKey").isNotEmpty()) tmdbKey = s.str("tmdbKey")

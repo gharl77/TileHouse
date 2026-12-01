@@ -94,30 +94,21 @@ class NewFeaturesTest {
         assertEquals(salon, Shortcuts.roomFor(rooms, "disparue", "living"))
     }
 
-    @Test fun aRecentPauseKeepsTheCard() {
-        val iso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXX", java.util.Locale.US)
-        val now = 1_800_000_000_000L
-        assertTrue(HomeText.pausedRecently(iso.format(java.util.Date(now - 5 * 60_000L)), now))
-        assertFalse(HomeText.pausedRecently(iso.format(java.util.Date(now - 11 * 60_000L)), now))
-        assertFalse(HomeText.pausedRecently("", now))
-        assertFalse(HomeText.pausedRecently("n'importe quoi", now))
-    }
-
     @Test fun applianceAndLockDoorsAreLeftOutByDefault() {
-        assertTrue(Choices.summaryHiddenByDefault("binary_sensor.frigo_porte", "Réfrigérateur Porte du congélateur", "door"))
-        assertTrue(Choices.summaryHiddenByDefault("binary_sensor.laveuse_porte", "Porte Laveuse", "door"))
-        assertTrue(Choices.summaryHiddenByDefault("binary_sensor.x", "Serrure entrée avant Current status of the door", "door"))
-        assertFalse(Choices.summaryHiddenByDefault("binary_sensor.porte_entree_avant", "Porte Entrée Avant", "door"))
-        assertFalse(Choices.summaryHiddenByDefault("binary_sensor.porte_patio", "Porte-Patio", "door"))
+        assertTrue(Choices.summaryHiddenByDefault("binary_sensor.frigo_porte", "Réfrigérateur Porte du tiroir", "door"))
+        assertTrue(Choices.summaryHiddenByDefault("binary_sensor.laveuse_porte", "Porte de la laveuse", "door"))
+        assertTrue(Choices.summaryHiddenByDefault("binary_sensor.x", "Serrure du chalet Current status of the door", "door"))
+        assertFalse(Choices.summaryHiddenByDefault("binary_sensor.porte_chalet", "Porte du chalet", "door"))
+        assertFalse(Choices.summaryHiddenByDefault("binary_sensor.porte_jardin", "Porte du jardin", "door"))
         // Seules les portes sont concernées : une serrure reste une serrure.
-        assertFalse(Choices.summaryHiddenByDefault("lock.front_door", "Serrure entrée avant", "lock"))
+        assertFalse(Choices.summaryHiddenByDefault("lock.front_door", "Serrure du chalet", "lock"))
     }
 
     @Test fun voiceAssistantsMakeNoCardByDefault() {
-        assertTrue(Choices.playerHiddenByDefault("media_player.ha_voice_salon", "HA Voice Salon Media Player"))
-        assertTrue(Choices.playerHiddenByDefault("media_player.bureau_m5stack_atom_echo_0aeccc", "HA Voice Parents"))
-        assertFalse(Choices.playerHiddenByDefault("media_player.salon_2", "SONOS Salon"))
-        assertFalse(Choices.playerHiddenByDefault("media_player.parents", "Apple TV Chambre Parents"))
+        assertTrue(Choices.playerHiddenByDefault("media_player.voice_1", "Voice Satellite Media Player"))
+        assertTrue(Choices.playerHiddenByDefault("media_player.m5stack_atom_echo_1", "Assistant vocal"))
+        assertFalse(Choices.playerHiddenByDefault("media_player.enceinte", "SONOS Étagère"))
+        assertFalse(Choices.playerHiddenByDefault("media_player.tele", "Apple TV"))
     }
 
     @Test fun anExplicitChoiceBeatsTheDefault() {
@@ -131,7 +122,8 @@ class NewFeaturesTest {
         fun cover(dc: String?) = EntityState("cover.x", "open", org.json.JSONObject().apply { if (dc != null) put("device_class", dc) })
         assertEquals("cover", Present.chipKind("cover.x", cover("blind")))
         assertEquals("cover", Present.chipKind("cover.x", cover(null)))
-        assertNull(Present.chipKind("cover.x", cover("garage")))
+        // Une porte de garage n'est pas un store : elle compte avec les portes.
+        assertEquals("door", Present.chipKind("cover.x", cover("garage")))
     }
 
     @Test fun musicLibraryItemsAndTargets() {
@@ -178,13 +170,13 @@ class NewFeaturesTest {
         assertEquals("https://image.tmdb.org/t/p/w342/p.jpg", Posters.fromTmdb("""{"results":[{"poster_path":null},{"poster_path":"/p.jpg"}]}"""))
         assertEquals("https://image.tmdb.org/t/p/w780/b.jpg", Posters.fromTmdb("""{"results":[{"poster_path":"/p.jpg","backdrop_path":"/b.jpg"}]}"""))
         assertEquals("https://i/h.jpg", Posters.fromYoutube("""{"items":[{"snippet":{"thumbnails":{"default":{"url":"https://i/d.jpg"},"high":{"url":"https://i/h.jpg"}}}}]}"""))
-        assertEquals("https://i.ytimg.com/vi/tgkNG5nPYXk/hq720.jpg", Posters.fromYoutubePage("""x{"videoRenderer":{"videoId":"tgkNG5nPYXk","thumbnail":{}}}"""))
-        assertEquals("https://i.ytimg.com/vi/tgkNG5nPYXk/hq720.jpg", Posters.fromYoutubePage("a videoId\\x22:\\x22tgkNG5nPYXk b")); assertEquals("", Posters.fromYoutubePage("rien"))
-        assertEquals("https://i.ytimg.com/vi/tgkNG5nPYXk/hq720.jpg", Posters.fromYoutube("""{"items":[{"id":{"videoId":"tgkNG5nPYXk"},"snippet":{"thumbnails":{"high":{"url":"https://i/h.jpg"}}}}]}"""))
+        assertEquals("https://i.ytimg.com/vi/AbCdEfGh1jk/hq720.jpg", Posters.fromYoutubePage("""x{"videoRenderer":{"videoId":"AbCdEfGh1jk","thumbnail":{}}}"""))
+        assertEquals("https://i.ytimg.com/vi/AbCdEfGh1jk/hq720.jpg", Posters.fromYoutubePage("a videoId\\x22:\\x22AbCdEfGh1jk b")); assertEquals("", Posters.fromYoutubePage("rien"))
+        assertEquals("https://i.ytimg.com/vi/AbCdEfGh1jk/hq720.jpg", Posters.fromYoutube("""{"items":[{"id":{"videoId":"AbCdEfGh1jk"},"snippet":{"thumbnails":{"high":{"url":"https://i/h.jpg"}}}}]}"""))
         fun st(vararg kv: Pair<String, Any>) = EntityState("media_player.tv", "playing", org.json.JSONObject().apply { for ((k, v) in kv) put(k, v) })
         // Une série : on cherche la série, pas le titre de l'épisode. De la musique : l'artiste avec la chanson.
-        assertEquals("District 31", Posters.what(st("media_title" to "Épisode 12", "media_series_title" to "District 31", "media_content_type" to "tvshow")).term)
-        assertEquals("LIVE The Dolphin's Cry", Posters.what(st("media_title" to "The Dolphin's Cry", "media_artist" to "LIVE", "media_content_type" to "music")).term)
+        assertEquals("Les Rives", Posters.what(st("media_title" to "Épisode 12", "media_series_title" to "Les Rives", "media_content_type" to "tvshow")).term)
+        assertEquals("GROUPE La Chanson", Posters.what(st("media_title" to "La Chanson", "media_artist" to "GROUPE", "media_content_type" to "music")).term)
         assertTrue(Posters.canTurnOff(st("supported_features" to 450487))); assertFalse(Posters.canTurnOff(st("supported_features" to 152461 - 256))); assertFalse(Posters.canTurnOff(st()))
         // Apple TV : pas de type de contenu, mais une application qui n'est pas de la musique = vidéo.
         assertTrue(Posters.what(st("media_title" to "x", "app_name" to "ICI TOU.TV", "app_id" to "ca.radio-canada.toutv")).video)
@@ -194,24 +186,48 @@ class NewFeaturesTest {
     }
 
     @Test fun liveTvGivesTheChannelAndTriesTheSeriesAlone() {
-        val fibe = EntityState("media_player.tv", "playing", org.json.JSONObject().put("media_title", "Tatoué Rodéo - Ayer's Cliff").put("media_content_id", "RDSHD")
+        fun fibe(title: String, code: String) = EntityState("media_player.tv", "playing", org.json.JSONObject().put("media_title", title).put("media_content_id", code)
             .put("media_content_type", "video").put("app_name", "Télé Fibe").put("app_id", "CA.BELL.FIBEREMOTE"))
-        val w = Posters.what(fibe)
-        assertEquals(listOf("Tatoué Rodéo - Ayer's Cliff", "Tatoué Rodéo"), w.terms)
-        assertEquals("RDS", w.channel); assertTrue(Channels.logo("RDSHD").endsWith("/canada/rds-ca.png")); assertTrue(Channels.isLogo(Channels.logo("RDSHD")))
-        assertEquals("RDS 2", Channels.name("RDS2HD")); assertEquals("TVA Sports", Channels.name("TVASP"))
-        // Code inconnu : on garde le code comme nom et on tente le fichier du même nom.
-        assertEquals("ZZTV", Channels.name("ZZTVHD")); assertTrue(Channels.logo("ZZTVHD").endsWith("/zztv-ca.png"))
-        assertEquals("Noovo", Channels.name("NVQB")); assertEquals("TVA", Channels.name("TVAQH"))
-        // Nom et numéro saisis dans les réglages : ils passent avant la table, et le numéro s'affiche.
+        val w = Posters.what(fibe("Les Rives - Épisode 4", "RDSHD"))
+        assertEquals(listOf("Les Rives - Épisode 4", "Les Rives"), w.terms); assertEquals("RDS", w.channel)
+        // Une série d'un seul mot, un deux-points, un tiret long : la série est cherchée aussi.
+        assertEquals(listOf("Orbite : la panne", "Orbite"), Posters.What("Orbite : la panne", "", "", "Télé Fibe", "X", true).terms)
+        assertEquals(listOf("Orbite: la panne", "Orbite"), Posters.What("Orbite: la panne", "", "", "Télé Fibe", "X", true).terms)
+        assertEquals(listOf("Orbite — La panne", "Orbite"), Posters.What("Orbite — La panne", "", "", "Télé Fibe", "X", true).terms)
+        // Un match n'a pas de série ; une heure ou un mot composé n'est pas un épisode.
+        assertEquals(listOf("Coupe - Rouges contre Bleus"), Posters.What("Coupe - Rouges contre Bleus", "", "", "Télé Fibe", "RDSHD", true).terms)
+        assertEquals(listOf("Hockey : Rouges c. Bleus"), Posters.What("Hockey : Rouges c. Bleus", "", "", "Télé Fibe", "RDSHD", true).terms)
+        assertEquals(listOf("Le 18:30 régional"), Posters.What("Le 18:30 régional", "", "", "Télé Fibe", "X", true).terms)
+        assertEquals(listOf("Peut-être demain"), Posters.What("Peut-être demain", "", "", "Télé Fibe", "X", true).terms)
+        assertEquals(listOf("Le sport au grand air"), Posters.what(fibe("Le sport au grand air", "RDSHD")).terms)
+    }
+
+    @Test fun channelsHaveALogoOrAPlate() {
+        assertEquals("RDS 2", Channels.name("RDS2HD")); assertEquals("TVA Sports", Channels.name("TVASP")); assertEquals("Noovo", Channels.name("NVQB")); assertEquals("TVA", Channels.name("TVAQH"))
+        assertEquals("MétéoMédia", Channels.name("MET-Q")); assertEquals("MétéoMédia", Channels.name("MET-QHD")); assertEquals("Télé-Québec", Channels.name("TEL"))
+        // Un logo connu : l'adresse du fichier, puis le nom à dessiner si l'image ne vient pas.
+        val rds = Channels.logo("RDSHD")
+        assertTrue(rds.substringBefore('#').endsWith("/canada/rds-ca.png")); assertEquals("RDS", Channels.plateName(rds))
+        assertTrue(Channels.isLogo(rds)); assertTrue(Channels.isFile(rds)); assertFalse(Channels.isPlate(rds))
+        for ((code, file) in listOf("TVASH" to "tva-sports", "ICIQH" to "ici-tele", "MET-Q" to "meteo-media", "TVAQH" to "tva")) assertTrue(code, Channels.logo(code).substringBefore('#').endsWith("/$file-ca.png"))
+        // Sans logo connu : une plaque au nom de la chaîne, jamais un fichier deviné.
+        for ((code, name) in listOf("NVQB" to "Noovo", "TEL" to "Télé-Québec", "ZZTVHD" to "ZZTV")) {
+            val p = Channels.logo(code)
+            assertTrue(code, Channels.isPlate(p) && Channels.isLogo(p) && !Channels.isFile(p)); assertEquals(name, Channels.plateName(p))
+        }
+        assertEquals("Super Écran 1", Channels.plateName("https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/canada/x-ca.png#Super+%C3%89cran+1")); assertEquals("", Channels.plateName("https://x/y.png"))
+        // Nom et numéro saisis dans les réglages : ils passent avant la table ; le nom donne aussi le logo.
         val before = Channels.custom
-        Channels.custom = { org.json.JSONObject("""{"RDS":{"name":"","number":"1125"},"TVAQH":{"name":"TVA Québec","number":"1104"}}""") }
-        assertEquals("RDS  ·  chaîne 1125", Channels.label("RDSHD").replace("channel", "chaîne")); assertEquals("TVA Québec", Channels.name("TVAQH")); assertEquals("", Channels.number("NVQB"))
+        Channels.custom = { org.json.JSONObject("""{"RDS":{"name":"","number":"99"},"TVAQH":{"name":"TVA Québec","number":"98"},"QQQ":{"name":"Super Écran 1"}}""") }
+        assertEquals("RDS  ·  chaîne 99", Channels.label("RDSHD").replace("channel", "chaîne")); assertEquals("TVA Québec", Channels.name("TVAQH")); assertEquals("", Channels.number("NVQB"))
+        assertTrue(Channels.logo("QQQHD").substringBefore('#').endsWith("/super-ecran-1-ca.png"))
+        // Un nom à soi que la collection ne connaît pas : le logo du code reste, avec le nom choisi.
+        assertTrue(Channels.logo("TVAQH").substringBefore('#').endsWith("/tva-ca.png")); assertEquals("TVA Québec", Channels.plateName(Channels.logo("TVAQH")))
         Channels.custom = before
         assertEquals("RDS", Channels.label("RDSHD"))
         // Pas des chaînes : une adresse, un identifiant YouTube, une piste de bibliothèque.
-        assertEquals("", Channels.name("library://track/2510")); assertEquals("", Channels.name("dQw4w9WgXcQ")); assertEquals("", Channels.logo(""))
-        assertEquals(listOf("Le sport en toute liberté"), Posters.what(EntityState("media_player.tv", "playing", org.json.JSONObject().put("media_title", "Le sport en toute liberté").put("media_content_type", "video"))).terms)
+        for (id in listOf("library://track/1", "dQw4w9WgXcQ", "", "https://x/y")) { assertEquals("", Channels.name(id)); assertEquals("", Channels.logo(id)) }
+        assertFalse(Channels.isLogo("https://image.tmdb.org/t/p/w780/b.jpg")); assertTrue(Channels.isLogo("teams:a|b"))
     }
 
     @Test fun scoresFromATeamTrackerSensor() {
@@ -251,7 +267,7 @@ class NewFeaturesTest {
         // Rangers existe dans deux ligues : l'autre équipe du titre dit laquelle.
         assertEquals("https://l/Rangers.png", Sports.match("Blue Jays - Rangers", all)!!.second.logo); assertEquals("mlb", Sports.match("Blue Jays - Rangers", all)!!.second.league)
         // Une seule équipe, ou un mot courant : pas de logos.
-        assertNull(logos("Les Canadiens en rafale")); assertNull(logos("Dancing with the Stars")); assertNull(logos("Le sport en toute liberté"))
+        assertNull(logos("Les Canadiens en rafale")); assertNull(logos("Dancing with the Stars")); assertNull(logos("Une heure de sport inventée"))
         assertTrue(Sports.pairUrl(all[0], all[1]).startsWith("teams:https://l/Canadiens.png|"))
     }
 
@@ -317,8 +333,8 @@ class NewFeaturesTest {
             EntityState(id, "closed", JSONObject().put("friendly_name", name).apply { dc?.let { put("device_class", it) } })
         assertTrue(Present.isCurtain("cover.a", cover("cover.a", "curtain")))
         assertFalse(Present.isCurtain("cover.a", cover("cover.a", "shade")))
-        assertTrue(Present.isCurtain("cover.rideaux_cuisine", cover("cover.rideaux_cuisine", null)))
-        assertFalse(Present.isCurtain("cover.store1", cover("cover.store1", null, "Store 1")))
+        assertTrue(Present.isCurtain("cover.rideaux_x", cover("cover.rideaux_x", null)))
+        assertFalse(Present.isCurtain("cover.store_x", cover("cover.store_x", null, "Store 1")))
         val full = EntityState("cover.a", "open", JSONObject().put("supported_features", 15).put("current_position", 40))
         assertTrue(Present.coverCan(full, 8)); assertEquals(40, Present.coverPosition(full))
         val basic = EntityState("cover.b", "open", JSONObject().put("supported_features", 3))
@@ -430,7 +446,7 @@ class NewFeaturesTest {
     }
 
     @Test fun healthChips() {
-        val list = Health.parse("""[["Bouton Salon",10],["Tablette Cuisine",12],["Serrure",-1],["PIR",14]]""", "tablette cuisine")
+        val list = Health.parse("""[["Bouton Salon",10],["Tablette Mur",12],["Serrure",-1],["PIR",14]]""", "tablette mur")
         assertEquals(listOf("Serrure", "Bouton Salon", "PIR"), list.map { it.name })   // la tablette elle-même ne compte pas
         assertEquals("battery", Health.batteryChip(list)!!.kind); assertNull(Health.batteryChip(emptyList()))
         assertTrue(Health.parse(null).isEmpty()); assertTrue(Health.parse("pas du json").isEmpty())
@@ -492,15 +508,15 @@ class NewFeaturesTest {
 
     @Test fun birthdaysAndNight() {
         // Un prénom devient « Bonne fête, … » ; un titre qui parle déjà d'anniversaire reste tel quel.
-        assertEquals("Bonne fête, Florianne", HomeCare.birthdayText(" Florianne "))
+        assertEquals("Bonne fête, Léa", HomeCare.birthdayText(" Léa "))
         assertEquals("Joyeux anniversaire!", HomeCare.birthdayText("Joyeux anniversaire!"))
-        assertEquals("Fête de Laurent", HomeCare.birthdayText("Fête de Laurent"))
-        val cals = listOf("calendar.famille", "calendar.anniversaires")
-        assertEquals("calendar.anniversaires", HomeCare.birthdayCalendar("", cals))
-        assertEquals("", HomeCare.birthdayCalendar("none", cals)); assertEquals("", HomeCare.birthdayCalendar("", listOf("calendar.famille")))
-        assertEquals("calendar.famille", HomeCare.birthdayCalendar("calendar.famille", cals))
+        assertEquals("Fête de Hugo", HomeCare.birthdayText("Fête de Hugo"))
+        val cals = listOf("calendar.maisonnee", "calendar.les_anniversaires")
+        assertEquals("calendar.les_anniversaires", HomeCare.birthdayCalendar("", cals))
+        assertEquals("", HomeCare.birthdayCalendar("none", cals)); assertEquals("", HomeCare.birthdayCalendar("", listOf("calendar.maisonnee")))
+        assertEquals("calendar.maisonnee", HomeCare.birthdayCalendar("calendar.maisonnee", cals))
         // Raccourci du soir : reconnu à son nom en automatique, ou choisi, ou jamais.
-        assertTrue(HomeCare.isNightShortcut("", "script.bonne_nuit", "Bonne nuit")); assertFalse(HomeCare.isNightShortcut("", "scene.match_de_hockey", "Match de hockey"))
+        assertTrue(HomeCare.isNightShortcut("", "script.bonne_nuit", "Bonne nuit")); assertFalse(HomeCare.isNightShortcut("", "scene.soir_de_match", "Soir de match"))
         assertTrue(HomeCare.isNightShortcut("", "script.goodnight", "Good night")); assertFalse(HomeCare.isNightShortcut("", "scene.movie_night", "Soirée cinéma"))
         assertFalse(HomeCare.isNightShortcut("none", "script.bonne_nuit", "Bonne nuit")); assertTrue(HomeCare.isNightShortcut("scene.x", "scene.x", "Cinéma"))
         // Ce qui reste à régler.
@@ -533,14 +549,17 @@ class NewFeaturesTest {
         val states = mapOf("sensor.w" to e("Lavage"), "sensor.r" to e("25", "min"), "sensor.p" to e("running"), "sensor.pp" to e("50", "%"))
         val chips = Trackers.chips(list, states, 0)
         assertEquals(1, chips.size); assertTrue(chips[0].text.startsWith("🧺 Laveuse : Lavage")); assertTrue("25 min" in chips[0].text)
+        // En anglais : pas d'espace avant les deux-points, et le temps restant se dit dans l'autre sens.
+        try { I18n.apply("en"); assertEquals("🧺 Laveuse: Lavage · 25 min left", Trackers.chips(list, states, 0)[0].text) } finally { I18n.apply("fr") }
+        assertEquals("🧺 Laveuse : Lavage · reste 25 min", Trackers.chips(list, states, 0)[0].text)
         assertTrue(Trackers.chips(list, mapOf("sensor.w" to e("Inactive")), 0).isEmpty())
         assertTrue("50 %" in Trackers.statusLine(list[1], states, 0))
     }
 
     @Test fun vacuumMaintenance() {
-        val list = Health.parseWear("""[["Léon","Filtre",8],["Léon","Avertissement de niveau d'eau bas",-1],["Robbie","Brosse latérale",3]]""")
+        val list = Health.parseWear("""[["Dusty","Filtre",8],["Dusty","Avertissement de niveau d'eau bas",-1],["Robbie","Brosse latérale",3]]""")
         assertEquals(listOf(-1, 3, 8), list.map { it.pct })
-        assertTrue(Health.wearChip(list)!!.text.contains("2")); assertTrue(Health.wearChip(list.filter { it.device == "Léon" })!!.text.endsWith("Léon"))
+        assertTrue(Health.wearChip(list)!!.text.contains("2")); assertTrue(Health.wearChip(list.filter { it.device == "Dusty" })!!.text.endsWith("Dusty"))
         assertNull(Health.wearChip(emptyList())); assertTrue(Health.parseWear(null).isEmpty())
         assertTrue("<= 10" in Health.wearTemplate(10))
     }
@@ -654,9 +673,9 @@ class NewFeaturesTest {
     @Test fun checkAfterAShortcutFollowsTheSwitchThenTheName() {
         fun check(on: List<String> = emptyList(), off: List<String> = emptyList(), night: String = "", depart: String = "", id: String, name: String) = HomeCare.checkAfter(on, off, night, depart, id, name)
         // D'office pour « Bonne nuit », reconnu par son nom ; pas pour les autres.
-        assertTrue(check(id = "script.bonne_nuit", name = "Bonne nuit")); assertFalse(check(id = "scene.match", name = "Match de hockey"))
+        assertTrue(check(id = "script.bonne_nuit", name = "Bonne nuit")); assertFalse(check(id = "scene.match", name = "Soir de match"))
         // L'interrupteur l'emporte dans les deux sens.
-        assertTrue(check(on = listOf("scene.match"), id = "scene.match", name = "Match de hockey"))
+        assertTrue(check(on = listOf("scene.match"), id = "scene.match", name = "Soir de match"))
         assertFalse(check(off = listOf("script.bonne_nuit"), id = "script.bonne_nuit", name = "Bonne nuit"))
         assertTrue(check(on = listOf("script.depart", "scene.match"), id = "script.depart", name = "Départ"))
         // Anciens réglages encore respectés : raccourci de départ choisi, résumé du soir coupé ou attribué à un autre raccourci.
@@ -709,8 +728,9 @@ class NewFeaturesTest {
     }
 
     @Test fun priorityHomeFollowsTheDay() {
-        assertEquals(HomeFlow.EVENING, HomeFlow.moment(4)); assertEquals(HomeFlow.MORNING, HomeFlow.moment(5)); assertEquals(HomeFlow.MORNING, HomeFlow.moment(9))
-        assertEquals(HomeFlow.DAY, HomeFlow.moment(10)); assertEquals(HomeFlow.DAY, HomeFlow.moment(18)); assertEquals(HomeFlow.EVENING, HomeFlow.moment(19)); assertEquals(HomeFlow.EVENING, HomeFlow.moment(23))
+        fun at(hour: Int) = HomeFlow.moment(hour * 60, false)
+        assertEquals(HomeFlow.EVENING, at(4)); assertEquals(HomeFlow.MORNING, at(5)); assertEquals(HomeFlow.MORNING, at(9))
+        assertEquals(HomeFlow.DAY, at(10)); assertEquals(HomeFlow.DAY, at(18)); assertEquals(HomeFlow.EVENING, at(19)); assertEquals(HomeFlow.EVENING, at(23))
         // Les mêmes cartes à chaque moment, dans un autre ordre ; seule la carte du soir s'ajoute.
         val day = HomeFlow.order(HomeFlow.DAY, false)
         assertEquals(day.toSet(), HomeFlow.order(HomeFlow.MORNING, false).toSet()); assertEquals(day.toSet() + "night", HomeFlow.order(HomeFlow.EVENING, false).toSet())
@@ -723,11 +743,11 @@ class NewFeaturesTest {
         fun chip(text: String, level: Int, kind: String) = Present.Chip(0, text, level, kind)
         val chips = listOf(chip("9 allumées", 1, "light"), chip("2 stores ouverts", 0, "cover"), chip("Porte ouverte", 1, "door"), chip("2,4 kW", 0, "energy"),
             chip("Fumée détectée", 2, "smoke"), chip("2 piles faibles", 1, "battery"), chip("Serrure sans réponse", 1, "lock"), chip("Laveuse à vider", 1, "custom"), chip("Recyclage demain", 0, "collect"))
-        val att = HomeFlow.attention(chips)
+        fun place(list: List<Present.Chip>) = HomeFlow.place(list, HomeFlow.parseRules("")) { _, _ -> true }
         // La plus grave d'abord, puis la sécurité avant le reste ; les lumières allumées restent de l'information.
-        assertEquals(listOf("Fumée détectée", "Serrure sans réponse", "Porte ouverte", "2 piles faibles", "Laveuse à vider"), att.map { it.text })
-        assertEquals(listOf("9 allumées", "2 stores ouverts", "2,4 kW", "Recyclage demain"), HomeFlow.info(chips).map { it.text })
-        assertTrue(HomeFlow.attention(emptyList()).isEmpty()); assertEquals(3, HomeFlow.MAX_ATTENTION)
+        assertEquals(listOf("Fumée détectée", "Serrure sans réponse", "Porte ouverte", "2 piles faibles", "Laveuse à vider"), place(chips).cards.map { it.chip.text })
+        assertEquals(listOf("9 allumées", "2 stores ouverts", "2,4 kW", "Recyclage demain"), place(chips).info.map { it.text })
+        assertTrue(place(emptyList()).cards.isEmpty()); assertEquals(3, HomeFlow.MAX_ATTENTION)
         assertEquals("Salon, Cuisine", HomeFlow.rooms(listOf("Salon", "Cuisine"))); assertEquals("", HomeFlow.rooms(emptyList()))
         assertEquals("Salon, Cuisine, Bureau et 1 autre pièce", HomeFlow.rooms(listOf("Salon", "Cuisine", "Bureau", "Garage")))
         assertEquals("Salon, Cuisine, Bureau et 3 autres pièces", HomeFlow.rooms(listOf("Salon", "Cuisine", "Bureau", "a", "b", "c")))
@@ -737,20 +757,21 @@ class NewFeaturesTest {
         val d = HomeFlow.DEFAULT
         for (bad in listOf("", "pas du json", "{}", """{"morning":{"from":12},"day":{"from":8}}""")) {
             val p = HomeFlow.parsePlan(bad)
-            assertEquals(5, p.from[HomeFlow.MORNING]); assertEquals(10, p.from[HomeFlow.DAY]); assertEquals(19, p.from[HomeFlow.EVENING])
-            assertEquals(d.cards[HomeFlow.EVENING], p.cards[HomeFlow.EVENING])
+            assertEquals(listOf(5 * 60, 10 * 60, 19 * 60), p.moments.map { it.start })
+            assertEquals(d.find(HomeFlow.EVENING)!!.cards, p.find(HomeFlow.EVENING)!!.cards)
         }
         val p = HomeFlow.parsePlan("""{"v":2,"morning":{"from":6,"cards":["weather","inconnue","weather","notes"]},"day":{"from":9,"cards":[]},"evening":{"from":21}}""")
-        assertEquals(6, p.from[HomeFlow.MORNING]); assertEquals(9, p.from[HomeFlow.DAY]); assertEquals(21, p.from[HomeFlow.EVENING])
-        assertEquals(listOf("weather", "notes"), p.cards[HomeFlow.MORNING]); assertTrue(p.cards.getValue(HomeFlow.DAY).isEmpty()); assertEquals(d.cards[HomeFlow.EVENING], p.cards[HomeFlow.EVENING])
+        assertEquals(listOf(HomeFlow.MORNING to 6 * 60, HomeFlow.DAY to 9 * 60, HomeFlow.EVENING to 21 * 60), p.moments.map { it.id to it.start })
+        assertEquals(listOf("weather", "notes"), p.find(HomeFlow.MORNING)!!.cards); assertTrue(p.find(HomeFlow.DAY)!!.cards.isEmpty()); assertEquals(d.find(HomeFlow.EVENING)!!.cards, p.find(HomeFlow.EVENING)!!.cards)
         // Aller-retour par le texte enregistré.
         val again = HomeFlow.parsePlan(HomeFlow.planJson(p).toString())
-        assertEquals(p.from, again.from); assertEquals(p.cards, again.cards)
+        assertEquals(p.moments.map { listOf(it.id, it.start, it.cards) }, again.moments.map { listOf(it.id, it.start, it.cards) })
         // Les heures choisies décident du moment ; le soir dure jusqu'au matin.
-        assertEquals(HomeFlow.EVENING, HomeFlow.moment(5, p)); assertEquals(HomeFlow.MORNING, HomeFlow.moment(6, p)); assertEquals(HomeFlow.DAY, HomeFlow.moment(9, p))
-        assertEquals(HomeFlow.DAY, HomeFlow.moment(20, p)); assertEquals(HomeFlow.EVENING, HomeFlow.moment(21, p)); assertEquals(HomeFlow.EVENING, HomeFlow.moment(0, p))
+        fun at(hour: Int) = HomeFlow.moment(hour * 60, false, p)
+        assertEquals(HomeFlow.EVENING, at(5)); assertEquals(HomeFlow.MORNING, at(6)); assertEquals(HomeFlow.DAY, at(9))
+        assertEquals(HomeFlow.DAY, at(20)); assertEquals(HomeFlow.EVENING, at(21)); assertEquals(HomeFlow.EVENING, at(0))
         assertEquals(listOf("weather", "notes"), HomeFlow.order(HomeFlow.MORNING, false, p)); assertTrue(HomeFlow.order(HomeFlow.MORNING, true, p).isEmpty())
-        assertTrue(HomeFlow.CARDS.containsAll(d.cards.values.flatten()))
+        assertTrue(HomeFlow.CARDS.containsAll(d.moments.flatMap { it.cards }))
     }
 
     @Test fun anOpenDoorBecomesACardOnlyAfterTheDelay() {
@@ -763,13 +784,13 @@ class NewFeaturesTest {
     }
 
     @Test fun duplicatedDeviceNamesAreTidied() {
-        assertEquals("Porte du réfrigérateur", Present.tidyName("Réfrigérateur Porte du réfrigérateur"))
-        assertEquals("Porte du Refrigerateur", Present.tidyName("réfrigérateur Porte du Refrigerateur"))
+        assertEquals("Porte du séchoir", Present.tidyName("Séchoir Porte du séchoir"))
+        assertEquals("Porte du Sechoir", Present.tidyName("séchoir Porte du Sechoir"))
         assertEquals("Capteur du salon bleu", Present.tidyName("Salon bleu Capteur du salon bleu"))
         // Rien à retirer : pas de répétition, nom trop court, ou il ne resterait qu'un mot.
-        for (n in listOf("Lumière Armoire Cuisine", "Plafonnier", "Salon Salon", "TV du Salon", "Le chat et le chien")) assertEquals(n, Present.tidyName(n))
+        for (n in listOf("Lumière Armoire Atelier", "Plafonnier", "Salon Salon", "TV du Salon", "Le chat et le chien")) assertEquals(n, Present.tidyName(n))
         val re = RoomEntity("binary_sensor.x")
-        assertEquals("Porte du réfrigérateur", Present.displayName(re, EntityState("binary_sensor.x", "on", org.json.JSONObject().put("friendly_name", "Réfrigérateur Porte du réfrigérateur")), "Cuisine"))
+        assertEquals("Porte du séchoir", Present.displayName(re, EntityState("binary_sensor.x", "on", org.json.JSONObject().put("friendly_name", "Séchoir Porte du séchoir")), "Cuisine"))
     }
 
     @Test fun onlyDoorsThatLeadOutsideAlertByDefault() {
@@ -816,12 +837,12 @@ class NewFeaturesTest {
     @Test fun homeCardsCanBeSplitAddedAndTuned() {
         // Ancien réglage (sans version) : l'agenda suivait la météo ; il est ajouté à sa suite. Un réglage récent est gardé tel quel.
         val old = HomeFlow.parsePlan("""{"day":{"from":10,"cards":["notes","weather","cameras"]}}""")
-        assertEquals(listOf("notes", "weather", "agenda", "cameras"), old.cards[HomeFlow.DAY])
+        assertEquals(listOf("notes", "weather", "agenda", "cameras"), old.find(HomeFlow.DAY)!!.cards)
         val new = HomeFlow.parsePlan("""{"v":2,"day":{"from":10,"cards":["weather","room:salon","entity:light.a","camera:camera.b","room:","inconnue","energy","music"]}}""")
-        assertEquals(listOf("weather", "room:salon", "entity:light.a", "camera:camera.b", "energy", "music"), new.cards[HomeFlow.DAY])
-        assertEquals(new.cards[HomeFlow.DAY], HomeFlow.parsePlan(HomeFlow.planJson(new).toString()).cards[HomeFlow.DAY])
+        assertEquals(listOf("weather", "room:salon", "entity:light.a", "camera:camera.b", "energy", "music"), new.find(HomeFlow.DAY)!!.cards)
+        assertEquals(new.find(HomeFlow.DAY)!!.cards, HomeFlow.parsePlan(HomeFlow.planJson(new).toString()).find(HomeFlow.DAY)!!.cards)
         assertTrue(HomeFlow.isCard("agenda")); assertTrue(HomeFlow.isCard("room:x")); assertFalse(HomeFlow.isCard("entity:")); assertFalse(HomeFlow.isCard("plan"))
-        for (m in HomeFlow.MOMENTS) assertTrue(HomeFlow.DEFAULT.cards.getValue(m).let { it.indexOf("agenda") == it.indexOf("weather") + 1 })
+        for (m in HomeFlow.DEFAULT.moments) assertTrue(m.cards.let { it.indexOf("agenda") == it.indexOf("weather") + 1 })
         val o = HomeFlow.Options("""{"agenda":{"days":2,"lines":4},"night":{"locks":true},"room:salon":{"hide":["cover","lock"]}}""")
         assertEquals(2, o.int("agenda", "days", 0)); assertEquals(5, o.int("weather", "days", 5)); assertTrue(o.bool("night", "locks", false)); assertTrue(o.bool("night", "allOff", true))
         assertEquals(listOf("cover", "lock"), o.list("room:salon", "hide")); assertTrue(o.list("room:autre", "hide").isEmpty())
@@ -877,53 +898,59 @@ class NewFeaturesTest {
 
     @Test fun posterSearchKeepsOnlyTheRightTitle() {
         // Même titre malgré la casse, les accents, la ponctuation et l'article ; un titre plus long de peu passe aussi.
-        assertTrue(Posters.sameTitle("Salut bonjour", "Salut, Bonjour !")); assertTrue(Posters.sameTitle("Le gros laboratoire", "Gros Laboratoire"))
-        assertTrue(Posters.sameTitle("Occupation Double Panamá", "Occupation double")); assertTrue(Posters.sameTitle("Harry Potter à l'école des sorciers", "Harry Potter a l'ecole des sorciers"))
+        assertTrue(Posters.sameTitle("Bon matin", "Bon, Matin !")); assertTrue(Posters.sameTitle("Le grand atelier", "Grand Atelier"))
+        assertTrue(Posters.sameTitle("Grande traversée Pacífico", "Grande traversée")); assertTrue(Posters.sameTitle("Éliane à l'échelle des géants", "Eliane a l'echelle des geants"))
         // Un titre voisin n'est pas le bon.
-        assertFalse(Posters.sameTitle("Sports 30", "30 for 30")); assertFalse(Posters.sameTitle("Sports 30", "Sports")); assertFalse(Posters.sameTitle("Coupe Grey", "Grey's Anatomy"))
-        assertFalse(Posters.sameTitle("Le Québec matin", "Québec")); assertFalse(Posters.sameTitle("", "Rien")); assertFalse(Posters.sameTitle("Happy Gilmore", "Happy"))
+        assertFalse(Posters.sameTitle("Minutes 12", "12 for 12")); assertFalse(Posters.sameTitle("Minutes 12", "Minutes")); assertFalse(Posters.sameTitle("Coupe Ardent", "Ardent's Academy"))
+        assertFalse(Posters.sameTitle("Le Boréal matin", "Boréal")); assertFalse(Posters.sameTitle("", "Rien")); assertFalse(Posters.sameTitle("Happy Harbour", "Happy"))
+        // « œ » et « oe », « & » et « et », les chiffres romains, l'année : le même titre. Une suite, elle, n'est pas le premier film.
+        assertTrue(Posters.sameTitle("Cœur de pierre", "Coeur de pierre")); assertTrue(Posters.sameTitle("Sœurs", "SOEURS")); assertTrue(Posters.sameTitle("Max et Lou", "Max & Lou")); assertTrue(Posters.sameTitle("Max and Lou", "Max & Lou"))
+        assertTrue(Posters.sameTitle("Le Grand Passage II", "Le Grand Passage 2")); assertTrue(Posters.sameTitle("Le Grand Passage (1999)", "Le grand passage"))
+        assertFalse(Posters.sameTitle("Le Grand Passage", "Le Grand Passage 2")); assertFalse(Posters.sameTitle("Le Grand Passage III", "Le Grand Passage")); assertFalse(Posters.sameTitle("Le Grand Passage 2", "Le Grand Passage 3"))
+        assertFalse(Posters.sameTitle("Le Grand Passage", "Le Grand Passage 2 : le retour"))
+        // Un titre qui n'est pas en lettres latines se compare aussi ; deux titres différents ne se confondent pas.
+        assertTrue(Posters.sameTitle("千の海", "千の海")); assertFalse(Posters.sameTitle("千の海", "百の山")); assertFalse(Posters.sameTitle("!!!", "???")); assertTrue(Posters.sameTitle("Море", "МОРЕ"))
+        // Un seul mot se reconnaît quand c'est tout le titre, pas comme début d'un autre.
+        assertTrue(Posters.sameTitle("Orbite", "ORBITE")); assertFalse(Posters.sameTitle("Orbite", "Orbite fatale"))
         val json = """{"results":[
-            {"media_type":"person","name":"Salut Bonjour","profile_path":"/x.jpg","poster_path":"/person.jpg"},
-            {"media_type":"movie","title":"Bonjour","poster_path":"/autre.jpg","popularity":90},
-            {"media_type":"movie","title":"Salut bonjour","backdrop_path":"/film.jpg","popularity":50,"original_language":"en"},
-            {"media_type":"tv","name":"Salut, bonjour !","backdrop_path":"/serie.jpg","popularity":3,"origin_country":["CA"],"original_language":"fr"}]}"""
+            {"media_type":"person","name":"Bon Matin","profile_path":"/x.jpg","poster_path":"/person.jpg"},
+            {"media_type":"movie","title":"Matin","poster_path":"/autre.jpg","popularity":90},
+            {"media_type":"movie","title":"Bon matin","backdrop_path":"/film.jpg","popularity":50,"original_language":"en"},
+            {"media_type":"tv","name":"Bon, matin !","backdrop_path":"/serie.jpg","popularity":3,"origin_country":["CA"],"original_language":"fr"}]}"""
         // Sur une chaîne de télé, la série l'emporte sur le film du même titre ; ailleurs, la production d'ici.
-        assertEquals("https://image.tmdb.org/t/p/w780/serie.jpg", Posters.fromTmdb(json, "Salut bonjour", tv = true))
-        assertEquals("https://image.tmdb.org/t/p/w780/serie.jpg", Posters.fromTmdb(json, "Salut bonjour"))
+        assertEquals("https://image.tmdb.org/t/p/w780/serie.jpg", Posters.fromTmdb(json, "Bon matin", tv = true))
+        assertEquals("https://image.tmdb.org/t/p/w780/serie.jpg", Posters.fromTmdb(json, "Bon matin"))
         // Rien du bon titre : pas d'affiche, plutôt qu'une affiche fausse. Sans titre à vérifier : le premier film ou série (jamais la personne).
-        assertEquals("", Posters.fromTmdb(json, "Sports 30", tv = true)); assertEquals("https://image.tmdb.org/t/p/w342/autre.jpg", Posters.fromTmdb(json))
-        assertEquals("https://image.tmdb.org/t/p/w342/autre.jpg", Posters.fromTmdb(json, "Bonjour"))
-        val maze = """{"name":"Grey's Anatomy","image":{"original":"http://x/g.jpg"}}"""
-        assertEquals("", Posters.fromTvmaze(maze, "Coupe Grey")); assertEquals("https://x/g.jpg", Posters.fromTvmaze(maze, "Grey's Anatomy")); assertEquals("https://x/g.jpg", Posters.fromTvmaze(maze))
-        val itunes = """{"results":[{"trackName":"Happy Feet","artworkUrl100":"https://x/100x100bb.jpg"}]}"""
-        assertEquals("", Posters.fromItunes(itunes, "Happy Gilmore")); assertEquals("https://x/600x600bb.jpg", Posters.fromItunes(itunes, "Happy Feet"))
-        // Un seul mot court avant le tiret n'est pas cherché seul ; une vraie série suivie d'un épisode, oui.
-        assertEquals(listOf("Coupe - Alouettes contre Elks"), Posters.What("Coupe - Alouettes contre Elks", "", "", "Télé Fibe", "RDSHD", true).terms)
-        assertEquals(listOf("Tatoué Rodéo - Ayer's Cliff", "Tatoué Rodéo"), Posters.What("Tatoué Rodéo - Ayer's Cliff", "", "", "Télé Fibe", "X", true).terms)
+        assertEquals("", Posters.fromTmdb(json, "Minutes 12", tv = true)); assertEquals("https://image.tmdb.org/t/p/w342/autre.jpg", Posters.fromTmdb(json))
+        assertEquals("https://image.tmdb.org/t/p/w342/autre.jpg", Posters.fromTmdb(json, "Matin"))
+        val maze = """{"name":"Ardent's Academy","image":{"original":"http://x/g.jpg"}}"""
+        assertEquals("", Posters.fromTvmaze(maze, "Coupe Ardent")); assertEquals("https://x/g.jpg", Posters.fromTvmaze(maze, "Ardent's Academy")); assertEquals("https://x/g.jpg", Posters.fromTvmaze(maze))
+        val itunes = """{"results":[{"trackName":"Happy Island","artworkUrl100":"https://x/100x100bb.jpg"}]}"""
+        assertEquals("", Posters.fromItunes(itunes, "Happy Harbour")); assertEquals("https://x/600x600bb.jpg", Posters.fromItunes(itunes, "Happy Island"))
     }
 
     @Test fun tmdbRecognisesDubbedTitlesAndNetworks() {
-        // « Maman, j'ai raté l'avion » : TMDB trouve le film mais l'affiche sous un autre titre. La fiche complète donne tous ses titres.
-        val search = """{"results":[{"media_type":"person","id":9,"name":"Avion","poster_path":"/p.jpg"},
-            {"media_type":"movie","id":771,"title":"Maman, j'ai raté l'avion !","original_title":"Home Alone","backdrop_path":"/home.jpg","popularity":80,"original_language":"en"},
-            {"media_type":"tv","id":5,"name":"District 31","backdrop_path":"/d.jpg","origin_country":["CA"],"original_language":"fr","popularity":4}]}"""
+        // Un film doublé : TMDB le trouve mais l'affiche sous un autre titre. La fiche complète donne tous ses titres.
+        val search = """{"results":[{"media_type":"person","id":9,"name":"Phare","poster_path":"/p.jpg"},
+            {"media_type":"movie","id":771,"title":"Le phare perdu !","original_title":"The Lost Lighthouse","backdrop_path":"/film.jpg","popularity":80,"original_language":"en"},
+            {"media_type":"tv","id":5,"name":"Les Rives","backdrop_path":"/d.jpg","origin_country":["CA"],"original_language":"fr","popularity":4}]}"""
         val all = Posters.tmdbCandidates(search)
         assertEquals(listOf("movie", "tv"), all.map { it.type }); assertEquals(771L, all[0].id); assertTrue(all[1].local); assertFalse(all[0].local)
-        assertTrue(Posters.tmdbMatches(all, "Seul à la maison", false).isEmpty())
-        val detail = """{"original_title":"Home Alone","title":"Maman, j'ai raté l'avion !","alternative_titles":{"titles":[{"iso_3166_1":"CA","title":"Seul à la maison"},{"iso_3166_1":"US","title":"Home Alone 1"}]},
-            "translations":{"translations":[{"iso_3166_1":"ES","data":{"title":"Solo en casa","name":""}},{"iso_3166_1":"FR","data":{"title":""}}]}}"""
+        assertTrue(Posters.tmdbMatches(all, "Le gardien oublié", false).isEmpty())
+        val detail = """{"original_title":"The Lost Lighthouse","title":"Le phare perdu !","alternative_titles":{"titles":[{"iso_3166_1":"CA","title":"Le gardien oublié"},{"iso_3166_1":"US","title":"The Lost Lighthouse 1"}]},
+            "translations":{"translations":[{"iso_3166_1":"ES","data":{"title":"El faro perdido","name":""}},{"iso_3166_1":"FR","data":{"title":""}}]}}"""
         val titles = Posters.tmdbTitles(detail)
-        assertTrue(titles.containsAll(listOf("Home Alone", "Maman, j'ai raté l'avion !", "Seul à la maison", "Solo en casa"))); assertFalse(titles.contains(""))
-        assertTrue(titles.any { Posters.sameTitle("Seul à la maison", it) }); assertFalse(titles.any { Posters.sameTitle("Seul au monde", it) })
-        assertEquals("Home Alone", Posters.tmdbOriginal(detail)); assertEquals("", Posters.tmdbOriginal("pas du json")); assertTrue(Posters.tmdbTitles(null).isEmpty())
+        assertTrue(titles.containsAll(listOf("The Lost Lighthouse", "Le phare perdu !", "Le gardien oublié", "El faro perdido"))); assertFalse(titles.contains(""))
+        assertTrue(titles.any { Posters.sameTitle("Le gardien oublié", it) }); assertFalse(titles.any { Posters.sameTitle("Le gardien du nord", it) })
+        assertEquals("The Lost Lighthouse", Posters.tmdbOriginal(detail)); assertEquals("", Posters.tmdbOriginal("pas du json")); assertTrue(Posters.tmdbTitles(null).isEmpty())
         // Une série : ses titres par pays sont sous « results », et ses réseaux disent qui la diffuse.
-        val show = """{"original_name":"The Office","name":"Le Bureau","alternative_titles":{"results":[{"title":"La Job"}]},"networks":[{"name":"ICI Radio-Canada Télé"},{"name":"Noovo"}]}"""
-        assertTrue(Posters.tmdbTitles(show).containsAll(listOf("The Office", "Le Bureau", "La Job"))); assertEquals("The Office", Posters.tmdbOriginal(show))
+        val show = """{"original_name":"The Workshop","name":"L'atelier","alternative_titles":{"results":[{"title":"La boutique"}]},"networks":[{"name":"ICI Radio-Canada Télé"},{"name":"Noovo"}]}"""
+        assertTrue(Posters.tmdbTitles(show).containsAll(listOf("The Workshop", "L'atelier", "La boutique"))); assertEquals("The Workshop", Posters.tmdbOriginal(show))
         val nets = Posters.tmdbNetworks(show)
         assertTrue(Posters.onNetwork("ICI Télé", nets)); assertTrue(Posters.onNetwork("Noovo", nets)); assertFalse(Posters.onNetwork("TVA", nets)); assertFalse(Posters.onNetwork("TVA Sports", listOf("TVA")))
         assertTrue(Posters.onNetwork("TVA", listOf("TVA"))); assertFalse(Posters.onNetwork("", nets)); assertFalse(Posters.onNetwork("RDS", emptyList()))
         // Le choix direct reste le même qu'avant.
-        assertEquals("https://image.tmdb.org/t/p/w780/d.jpg", Posters.fromTmdb(search, "District 31", tv = true)); assertEquals("", Posters.fromTmdb(search, "Avion"))
+        assertEquals("https://image.tmdb.org/t/p/w780/d.jpg", Posters.fromTmdb(search, "Les Rives", tv = true)); assertEquals("", Posters.fromTmdb(search, "Phare"))
     }
 
     @Test fun attentionCardsOfferSafeActionsOnly() {
@@ -932,8 +959,8 @@ class NewFeaturesTest {
         for (k in listOf("door", "window", "cover", "battery", "smoke", "peak", "custom")) assertNull(HomeFlow.cardAction(k, false))
         assertNull(HomeFlow.cardAction("light", true)); assertNull(HomeFlow.cardAction("lock", true))
         // Clé d'une recherche d'affiche : le genre, puis ce qu'on cherche, sans la casse.
-        assertEquals("v|sports 30", Posters.searchKey(Posters.What("Sports 30", "", "", "Télé Fibe", "RDSHD", true)))
-        assertEquals("v|district 31", Posters.searchKey(Posters.What("Épisode 12", "District 31", "", "Télé Fibe", "ICIQH", true)))
+        assertEquals("v|minutes 12", Posters.searchKey(Posters.What("Minutes 12", "", "", "Télé Fibe", "RDSHD", true)))
+        assertEquals("v|les rives", Posters.searchKey(Posters.What("Épisode 12", "Les Rives", "", "Télé Fibe", "ICIQH", true)))
         assertEquals("m|artiste chanson", Posters.searchKey(Posters.What("Chanson", "", "Artiste", "Radio", "", false)))
         assertTrue(Posters.searchKey(Posters.What("Titre", "", "Chaîne", "YouTube", "", true)).startsWith("yt|"))
     }
@@ -945,9 +972,16 @@ class NewFeaturesTest {
         assertEquals(listOf(0.5f, 0.5f), HomeFlow.fill(listOf(0.5f, 0.5f))); assertTrue(HomeFlow.fill(emptyList()).isEmpty())
         assertEquals(1f, HomeFlow.fill(listOf(1f / 3f, 1f / 3f)).sum(), 0.001f)
         // « Tout est en ordre » : seulement ce qui est vrai, et seulement pour ce que la maison possède.
-        assertEquals(listOf("Serrures verrouillées", "Portes et fenêtres fermées", "Lumières éteintes"), HomeFlow.allClear(true, 0, true, 0, true, 0))
-        assertEquals(listOf("Serrures verrouillées"), HomeFlow.allClear(true, 0, true, 2, true, 5))
-        assertEquals(listOf("Lumières éteintes"), HomeFlow.allClear(false, 0, false, 0, true, 0)); assertTrue(HomeFlow.allClear(true, 1, true, 1, true, 1).isEmpty())
+        val all = setOf("lock", "door", "window", "light"); val x = listOf(RoomEntity("x.x")); val none = emptyList<RoomEntity>()
+        fun night(lights: List<RoomEntity> = none, locks: List<RoomEntity> = none, open: List<RoomEntity> = none, mute: List<RoomEntity> = none, settling: List<RoomEntity> = none, blind: List<RoomEntity> = none) =
+            HomeCare.Night(lights, locks, open, mute, settling, blind)
+        assertEquals(listOf("Serrures verrouillées", "Portes et fenêtres fermées", "Lumières éteintes"), HomeFlow.allClear(all, night()))
+        assertEquals(listOf("Serrures verrouillées"), HomeFlow.allClear(all, night(lights = x, open = x)))
+        assertEquals(listOf("Lumières éteintes"), HomeFlow.allClear(setOf("light"), night())); assertTrue(HomeFlow.allClear(all, night(x, x, x)).isEmpty())
+        // Une serrure muette, ou qui vient de bouger, n'est jamais dite verrouillée ; un capteur muet n'est jamais dit fermé.
+        assertEquals(listOf("Portes et fenêtres fermées", "Lumières éteintes"), HomeFlow.allClear(all, night(mute = x)))
+        assertEquals(listOf("Portes et fenêtres fermées", "Lumières éteintes"), HomeFlow.allClear(all, night(settling = x)))
+        assertEquals(listOf("Serrures verrouillées", "Lumières éteintes"), HomeFlow.allClear(all, night(blind = x)))
         // Affiches gardées : trente jours au plus, les plus récentes d'abord, jamais une recherche vide.
         val now = 100L * 86_400_000L; val day = 86_400_000L
         fun e(url: String, age: Long) = org.json.JSONObject().put("url", url).put("at", now - age * day)

@@ -127,7 +127,8 @@ internal fun MainActivity.addFamilyNotes() {
     notesBox = null
     if (!cfg.shows("notes")) return
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    content.addView(box, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+    // Accueil par priorité : l'écart entre les cartes est celui des cartes voisines.
+    content.addView(box, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { if (priorityHome) topMargin = dp(10) })
     notesBox = box
     updateFamilyNotes()
 }
@@ -146,7 +147,7 @@ internal fun MainActivity.updateFamilyNotes() {
         setOnClickListener { composeFamilyNote() }
     }
     if (notes.isEmpty()) {
-        box.addView(plus(true), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(4); bottomMargin = dp(10) })
+        box.addView(plus(true), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { if (!priorityHome) { topMargin = dp(4); bottomMargin = dp(10) } })
         return
     }
     notes.chunked(3).forEachIndexed { r, chunk ->
@@ -165,9 +166,9 @@ internal fun MainActivity.updateFamilyNotes() {
             row.addView(card, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (i > 0) marginStart = dp(12) })
         }
         if (r == 0) row.addView(plus(false), LinearLayout.LayoutParams(dp(56), MATCH_PARENT).apply { marginStart = dp(12) })
-        box.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(if (r == 0) 4 else 10) })
+        box.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(if (r > 0) 10 else if (priorityHome) 0 else 4) })
     }
-    box.addView(View(this), LinearLayout.LayoutParams(1, dp(12)))
+    if (!priorityHome) box.addView(View(this), LinearLayout.LayoutParams(1, dp(12)))
 }
 
 /** Une note en grand, avec le bouton pour l'effacer. */

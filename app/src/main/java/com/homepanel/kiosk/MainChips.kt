@@ -65,11 +65,13 @@ internal fun MainActivity.showChipDetail(room: Room, chip: Present.Chip) {
     // Sur l'accueil, la liste est figée à l'ouverture : une lumière qu'on vient d'éteindre
     // reste affichée (on peut la rallumer) au lieu de disparaître sous le doigt.
     // Les détecteurs de fumée se montrent tous, même au calme : on veut voir qu'ils répondent.
-    val list = if (home && chip.kind != "smoke") all.filter { Present.active(app.ha.states[it.id]) } else all
+    // État normal inversé (« 2 stores fermés ») : la liste montre ce que la pastille signale, les appareils éteints ou fermés.
+    val flipped = home && chip.kind in Present.NORMAL_KINDS && chip.kind in cfg.normalOn
+    val list = if (!home || chip.kind == "smoke") all else all.filter { Present.listed(chip.kind, app.ha.states[it.id], flipped) }
     fun build() {
         rows.removeAllViews()
         if (list.isEmpty()) {
-            rows.addView(label(16f, Skin.fg(0xB3), text = tr("Tout est fermé")).apply { setPadding(0, dp(8), 0, dp(8)) })
+            rows.addView(label(16f, Skin.fg(0xB3), text = tr("Rien à signaler")).apply { setPadding(0, dp(8), 0, dp(8)) })
             return
         }
         for (re in list) {
@@ -88,7 +90,7 @@ internal fun MainActivity.showChipDetail(room: Room, chip: Present.Chip) {
             }, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(14) })
             val name = Present.displayName(re, e, src.name) + if (home) "  ·  ${src.name}" else ""
             row.addView(label(16f, Skin.ink, text = name), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            row.addView(label(16f, Skin.fg(0xCC), text = Present.status(e)).apply { setPadding(dp(16), 0, 0, 0) })
+            row.addView(label(16f, Skin.fg(0xCC), text = if (e != null && e.silent && chip.kind == "lock") HomeCare.muteText(e) else Present.status(e)).apply { setPadding(dp(16), 0, 0, 0) })
             val action = Present.quickAction(re.id, e)
             if (action != null) {
                 row.addView(label(15f, if (on) Skin.onPrimary else Skin.ink, true, action).apply {
@@ -110,7 +112,7 @@ internal fun MainActivity.showChipDetail(room: Room, chip: Present.Chip) {
         }
     }
     // Lumières, stores et serrures : un bouton pour tout éteindre, fermer ou verrouiller d'un coup.
-    val bulkText = Present.bulkLabel(chip.kind)
+    val bulkText = if (flipped) null else Present.bulkLabel(chip.kind)
     val bulk = if (bulkText == null) null else label(16f, Skin.onPrimary, true, bulkText).apply {
         gravity = Gravity.CENTER
         background = roundRect(Skin.accent, dpf(18))
@@ -145,14 +147,16 @@ internal fun MainActivity.showChipDetail(room: Room, chip: Present.Chip) {
 
 /** Met à jour les pastilles seulement si leur contenu a changé. */
 internal fun MainActivity.updateChips(room: Room?, only: Set<String>? = null, activeOnly: Boolean = false, extra: List<Present.Chip> = emptyList()) {
+    // Accueil par priorité : les pastilles de la maison deviennent la zone « À voir maintenant » et les pastilles discrètes.
+    val split = priorityHome && activeOnly && room != null && attentionBox != null
     val chips = ((if (room == null) emptyList() else Present.chips(counted(room), app.ha.states, cfg.normalOn.toSet())
+        // « Aucune fumée » n'apprend rien : la pastille n'apparaît que si de la fumée est détectée (le tableau de bord garde son voyant, éteint).
+        .filter { it.kind != "smoke" || it.level > 0 || (Skin.gauges && activeOnly) }
         .filter { (only == null || it.kind in only) && (!activeOnly || it.level > 0 || it.kind == "light" || it.kind == "cover" || it.kind == "smoke") }) + extra)
         // Tableau de bord, sur l'accueil : les voyants des systèmes de la maison restent en place, éteints quand tout va bien.
-        .let { list -> if (Skin.gauges && activeOnly && room != null) Present.standing(list, room.entities.mapNotNull { Present.chipKind(it.id, app.ha.states[it.id]) }.toSet()) else list }
+        .let { list -> if (Skin.gauges && activeOnly && room != null && !split) Present.standing(list, room.entities.mapNotNull { Present.chipKind(it.id, app.ha.states[it.id]) }.toSet()) else list }
     // Tableau de bord : les alertes rouges de la maison allument le voyant d'alerte principal.
     if (Skin.gauges && activeOnly && room != null) updateCaution(chips.filter { it.level == 2 }.map { it.text }.toSet())
-    // Accueil par priorité : les pastilles de la maison deviennent la zone « À voir maintenant » et la ligne d'information.
-    val split = priorityHome && activeOnly && room != null && attentionBox != null
     chipsView.visibility = if (split) View.GONE else View.VISIBLE
     if (chips == lastChips && chipsRoom === room && !split) return
     lastChips = chips; chipsRoom = room
@@ -266,10 +270,6 @@ internal fun MainActivity.showSensorHistory(room: Room, kind: String) {
  */
 internal fun MainActivity.counted(room: Room): Room {
     if (room.id == "__home") return room
-    val hidden = cfg.summaryHidden.toSet(); val shown = cfg.summaryShown.toSet()
-    val keep = room.entities.filter { e ->
-        val st = app.ha.states[e.id]
-        !Choices.hidden(e.id, hidden, shown, Choices.summaryHiddenByDefault(e.id, st?.name ?: "", Present.chipKind(e.id, st)))
-    }
+    val keep = Choices.counted(room.entities, app.ha.states, cfg.summaryHidden.toSet(), cfg.summaryShown.toSet())
     return if (keep.size == room.entities.size) room else Room(room.id, room.name, room.areaId).also { it.entities.addAll(keep) }
 }

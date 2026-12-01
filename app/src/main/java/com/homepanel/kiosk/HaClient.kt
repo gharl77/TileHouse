@@ -12,9 +12,16 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import kotlin.math.min
 
+/** État d'un appareil que Home Assistant ne joint pas. */
+fun isSilent(state: String) = state == "unknown" || state == "unavailable"
+
 /** [changed] : moment du dernier changement d'état selon Home Assistant, en millisecondes ; 0 s'il est inconnu (mode démo). */
 class EntityState(val id: String, var state: String, var attrs: JSONObject, var changed: Long = 0L) {
     val domain: String = id.substringBefore('.')
+    /** L'appareil ne répond pas : son état est inconnu ou indisponible. */
+    val silent: Boolean get() = isSilent(state)
+    /** Dernier état connu d'un appareil qui ne répond plus (« unlocked »), "" tant qu'il répond ou si on ne l'a jamais su. */
+    var known: String = ""
     val name: String get() = attrs.str("friendly_name").ifEmpty { id }
 }
 
@@ -79,6 +86,9 @@ class HaClient {
         setStatus(Status.CONNECTED)
         notifyEntities(states.keys.toSet())
     }
+
+    /** Les états connus sont-ils à jour ? Non si la connexion est perdue : ce sont alors les derniers reçus. */
+    val reachable: Boolean get() = demo || status == Status.CONNECTED
 
     fun notifyEntities(ids: Set<String>) { if (ids.isNotEmpty()) for (l in listeners.toList()) l.onHaEntities(ids) }
 
@@ -303,7 +313,9 @@ class HaClient {
         ev.optJSONObject("a")?.let { a ->
             for (k in a.keys()) {
                 val o = a.optJSONObject(k) ?: continue
+                val old = states[k]
                 states[k] = EntityState(k, o.optString("s"), o.optJSONObject("a") ?: JSONObject(), (o.optDouble("lc", 0.0) * 1000).toLong())
+                    .also { n -> if (n.silent && old != null) n.known = if (old.silent) old.known else old.state }
                 changed.add(k)
             }
         }
@@ -312,7 +324,7 @@ class HaClient {
                 val e = states[k] ?: continue
                 val d = c.optJSONObject(k) ?: continue
                 d.optJSONObject("+")?.let { plus ->
-                    if (plus.has("s")) { e.state = plus.optString("s"); e.changed = if (plus.has("lc")) (plus.optDouble("lc", 0.0) * 1000).toLong() else System.currentTimeMillis() }
+                    if (plus.has("s")) { val ns = plus.optString("s"); e.known = if (!isSilent(ns)) "" else if (e.silent) e.known else e.state; e.state = ns; e.changed = if (plus.has("lc")) (plus.optDouble("lc", 0.0) * 1000).toLong() else System.currentTimeMillis() }
                     plus.optJSONObject("a")?.let { na -> for (ak in na.keys()) e.attrs.put(ak, na.get(ak)) }
                 }
                 d.optJSONObject("-")?.optJSONArray("a")?.let { arr ->

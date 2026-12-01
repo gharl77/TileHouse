@@ -46,7 +46,7 @@ class NoticeStore(ctx: Context) {
     fun add(raw: String): StoredNotice {
         val now = System.currentTimeMillis()
         val n = StoredNotice(maxOf(now, (items.maxOfOrNull { it.id } ?: 0) + 1), now, raw)
-        // Même étiquette : la nouvelle remplace l'ancienne (une seule « Léon est coincé » à la fois).
+        // Même étiquette : la nouvelle remplace l'ancienne (une seule « aspirateur coincé » à la fois).
         val tag = n.notice.tag
         if (tag.isNotEmpty()) discard(items.filter { it.notice.tag == tag })
         items.add(n)

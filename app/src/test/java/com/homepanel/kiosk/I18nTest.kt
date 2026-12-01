@@ -21,7 +21,7 @@ class I18nTest {
 
     /** Les réglages affichés aux trois endroits doivent tous avoir leur nom anglais. */
     @Test fun settingsLabelsExistInEnglish() {
-        for (fr in listOf("Affichage", "Sons et alertes", "Connexion", "Sécurité", "Skin de nuit", "Luminosité", "Écran de veille", "Heures calmes"))
+        for (fr in listOf("Pièces", "Accueil", "Outils et médias", "Apparence", "Alertes et sons", "Connexion", "Sécurité", "Skin de nuit", "Luminosité", "Écran de veille", "Heures calmes"))
             assertTrue("« $fr » n'a pas de traduction", I18n.EN.containsKey(fr))
     }
 }

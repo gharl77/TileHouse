@@ -54,7 +54,7 @@ object Health {
         }.sortedBy { it.pct }
     }
 
-    /** « Entretien : Léon » (un seul aspirateur) ou « Entretien : 2 aspirateurs ». */
+    /** « Entretien : Robot » (un seul aspirateur) ou « Entretien : 2 aspirateurs ». */
     fun wearChip(list: List<Wear>): Present.Chip? {
         val devices = list.map { it.device }.distinct()
         return when (devices.size) {

@@ -35,12 +35,15 @@ object KitchenTimers {
     val listeners = ArrayList<() -> Unit>()
     /** Appelé quand une minuterie arrive à zéro. */
     var onDone: ((KitchenTimer) -> Unit)? = null
+    /** Garde les minuteries sur la tablette : elles survivent à un redémarrage de l'application (mise à jour, plantage). */
+    var save: ((String) -> Unit)? = null
     private var nextId = 1
     private val main = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
             val done = list.filter { !it.paused && it.remaining() <= 0 }
             for (t in done) { list.remove(t); onDone?.invoke(t) }
+            if (done.isNotEmpty()) keep()
             changed()
             if (list.isNotEmpty()) main.postDelayed(this, 1000)
         }
@@ -61,7 +64,43 @@ object KitchenTimers {
     }
     fun cancel(t: KitchenTimer) { list.remove(t); restart() }
 
-    private fun restart() { main.removeCallbacks(tick); changed(); if (list.isNotEmpty()) main.postDelayed(tick, 1000) }
+    private fun restart() { keep(); main.removeCallbacks(tick); changed(); if (list.isNotEmpty()) main.postDelayed(tick, 1000) }
+    private fun keep() { save?.invoke(toJson(list, System.currentTimeMillis())) }
+
+    /** Une minuterie finie pendant que l'application était arrêtée sonne encore si c'était il y a moins de dix minutes. */
+    const val LATE_MS = 10 * 60_000L
+
+    /** Les minuteries en texte : l'heure de fin de celles qui tournent, ce qu'il reste à celles en pause. [now] : l'heure. */
+    fun toJson(timers: List<KitchenTimer>, now: Long): String = org.json.JSONArray().also { a ->
+        for (t in timers) a.put(org.json.JSONObject().put("label", t.label).put("total", t.totalMs).put("name", t.name).put("end", now + t.remaining())
+            .also { o -> t.left?.let { o.put("left", it) } })
+    }.toString()
+
+    /** Une minuterie relue, et le temps qu'il lui reste ([left] négatif : elle est finie depuis autant). */
+    class Saved(val label: String, val total: Long, val name: String, val paused: Boolean, val left: Long)
+
+    /** Relit ce que [toJson] a gardé. Tolère un texte vide ou abîmé. */
+    fun parse(text: String?, now: Long): List<Saved> {
+        val a = try { org.json.JSONArray(text ?: return emptyList()) } catch (_: Exception) { return emptyList() }
+        return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.mapNotNull { o ->
+            val total = o.optLong("total"); if (total <= 0) return@mapNotNull null
+            val paused = o.has("left")
+            Saved(o.optString("label").ifEmpty { format(total) }, total, o.optString("name"), paused, if (paused) o.optLong("left") else o.optLong("end") - now)
+        }
+    }
+
+    /** Reprend les minuteries gardées. Rend celles qui ont fini pendant l'arrêt, et depuis combien de temps. */
+    fun restore(text: String?, now: Long): List<Pair<KitchenTimer, Long>> {
+        val ended = ArrayList<Pair<KitchenTimer, Long>>()
+        for (s in parse(text, now)) {
+            val t = KitchenTimer(nextId++, s.label, s.total, s.name)
+            if (s.paused) t.left = maxOf(0L, s.left) else t.endAt = SystemClock.elapsedRealtime() + s.left
+            if (s.left > 0) list.add(t) else ended.add(t to -s.left)
+        }
+        list.sortBy { it.remaining() }
+        if (list.isNotEmpty()) restart()
+        return ended
+    }
     private fun changed() { for (l in listeners.toList()) l() }
 
     fun format(ms: Long): String {

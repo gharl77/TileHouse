@@ -19,6 +19,15 @@ object Choices {
         return APPLIANCE.containsMatchIn(t) || LOCK.containsMatchIn(t)
     }
 
+    /**
+     * Les appareils que la maison compte (pastilles, radar, vérifications) : sans ceux décochés à la main ([hidden]), ni ceux
+     * décochés d'office tant qu'on ne les a pas recochés ([shown]).
+     */
+    fun counted(list: List<RoomEntity>, states: Map<String, EntityState>, hidden: Collection<String>, shown: Collection<String>): List<RoomEntity> = list.filter { e ->
+        val st = states[e.id]
+        !hidden(e.id, hidden, shown, summaryHiddenByDefault(e.id, st?.name ?: "", Present.chipKind(e.id, st)))
+    }
+
     /** Assistant vocal : il « joue » à chaque réponse, sans que ce soit de la musique ou une émission. */
     fun playerHiddenByDefault(id: String, name: String) = VOICE.containsMatchIn(norm("$id $name"))
 

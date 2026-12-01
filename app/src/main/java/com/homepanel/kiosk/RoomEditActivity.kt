@@ -99,7 +99,7 @@ class RoomEditActivity : Activity() {
         CatalogLoader.load(app) { c, err ->
             if (isFinishing || isDestroyed) return@load
             catalog = c
-            if (c == null) info.text = tr("Impossible de charger la liste") + " : ${err ?: "?"}. " + tr("Vérifiez la connexion dans les réglages.")
+            if (c == null) info.text = tr("Impossible de charger la liste") + I18n.colon + "${err ?: "?"}. " + tr("Vérifiez la connexion dans les réglages.")
             buildFilters()
             applyFilter()
         }

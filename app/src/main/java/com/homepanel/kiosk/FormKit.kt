@@ -2,7 +2,6 @@ package com.homepanel.kiosk
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.graphics.Typeface
 import android.text.InputType
 import android.view.View
 import android.widget.AdapterView
@@ -16,13 +15,6 @@ import android.widget.TextView
 import android.widget.Toast
 
 /** Petits utilitaires pour construire les écrans de réglages sans XML. */
-
-fun Activity.sectionTitle(text: String) = TextView(this).apply {
-    this.text = text
-    textSize = 20f
-    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    setPadding(0, dp(28), 0, dp(8))
-}
 
 fun Activity.note(text: String) = TextView(this).apply {
     this.text = text
@@ -130,9 +122,4 @@ fun Activity.dragGrip(row: () -> View, onDrop: (centerY: Float) -> Unit) = TextV
         }
         true
     }
-}
-
-fun hrow(activity: Activity, vararg views: View) = LinearLayout(activity).apply {
-    orientation = LinearLayout.HORIZONTAL
-    for (v in views) addView(v)
 }

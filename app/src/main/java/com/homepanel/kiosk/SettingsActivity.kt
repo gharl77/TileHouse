@@ -111,8 +111,8 @@ class SettingsActivity : Activity(), HaClient.Listener {
         }))
         look.addRow(settingRow(R.drawable.ic_grid, Ui.GREEN, tr("Skin"), tr("Façon d'afficher l'accueil, les pièces et les fenêtres"), choice(
             Skin.names, Skin.keys.indexOf(cfg.skin).coerceAtLeast(0)) { cfg.skin = Skin.keys[it]; app.notifyConfigChanged() }))
-        look.addRow(settingRow(R.drawable.ic_grid, Ui.TEAL, tr("Disposition"), tr("Classique : accueil avec les pièces. Navigation latérale : pièces à gauche, favoris et caméras sur l'accueil."), choice(
-            listOf(tr("Classique"), tr("Navigation latérale")), if (cfg.sideNav) 1 else 0) { cfg.layout = if (it == 1) "side" else "classic"; app.notifyConfigChanged() }))
+        look.addRow(settingRow(R.drawable.ic_grid, Ui.TEAL, tr("Navigation"), tr("Pièces sur l'accueil, ou à gauche de l'écran avec vos favoris et vos caméras sur l'accueil"), choice(
+            listOf(tr("Pièces sur l'accueil"), tr("Pièces à gauche de l'écran")), if (cfg.sideNav) 1 else 0) { cfg.layout = if (it == 1) "side" else "classic"; app.notifyConfigChanged() }))
         look.addRow(settingRow(R.drawable.ic_home, Ui.ORANGE, tr("Accueil"), tr("Classique : toutes les pastilles et les cartes dans le même ordre. Par priorité : ce qui demande une action en premier, puis les cartes selon le moment de la journée."), choice(
             listOf(tr("Classique"), tr("Par priorité")), if (cfg.homeStyle == "priority") 1 else 0) { cfg.homeStyle = if (it == 1) "priority" else "classic"; app.notifyConfigChanged() }))
         val nightKeys = listOf("") + Skin.keys
@@ -190,7 +190,7 @@ class SettingsActivity : Activity(), HaClient.Listener {
                 cfg.previewsOff = if (on) cfg.previewsOff - key else cfg.previewsOff + key
                 app.notifyConfigChanged()
             }))
-        homePage.addView(footnote(tr("Cartes montrées sur l'accueil en navigation latérale, quand elles ont quelque chose à montrer.")))
+        homePage.addView(footnote(tr("Cartes montrées sur l'accueil quand les pièces sont à gauche de l'écran, si elles ont quelque chose à montrer.")))
 
         display.addView(groupLabel(tr("Tableau de bord")))
         val board = Card(this).also { display.addView(it) }
@@ -407,7 +407,7 @@ class SettingsActivity : Activity(), HaClient.Listener {
         val upd = Card(this).also { aboutPage.addView(it) }
         updButton = actionButton(tr("Rechercher"), primary = false) {
             if (app.updater.updateAvailable) app.updater.installLatest()
-            else { updRow.setSubtitle(tr("Recherche…")); app.updater.check() }
+            else { updRow.setSubtitle(tr("Vérification…")); app.updater.check() }
         }
         updRow = settingRow(R.drawable.ic_download, Ui.GREEN, tr("Mises à jour"), "…", updButton)
         upd.addRow(updRow)
@@ -790,7 +790,7 @@ class SettingsActivity : Activity(), HaClient.Listener {
             val wait = AlertDialog.Builder(this).setMessage(tr("Chargement depuis Home Assistant…")).setCancelable(false).show()
             CatalogLoader.load(app) { cat, err ->
                 wait.dismiss()
-                if (cat == null) { toast(tr("Échec") + " : ${err ?: tr("Erreur inconnue")}"); return@load }
+                if (cat == null) { toast(tr("Échec") + I18n.colon + (err ?: tr("Erreur inconnue"))); return@load }
                 val added = CatalogLoader.importAreas(cfg, cat)
                 app.ha.setEntities(cfg.allEntityIds())
                 refreshRooms()

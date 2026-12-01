@@ -71,6 +71,16 @@ class App : Application() {
         updateWebServer()
         mqtt = MqttDevice(this)
         KitchenTimers.listeners.add { mqtt.publishTimers() }
+        // Minuteries en cours avant l'arrêt de l'application ; celles qui viennent de finir sonnent tout de suite.
+        val timers = getSharedPreferences("timers", 0)
+        val ended = KitchenTimers.restore(timers.getString("list", null), System.currentTimeMillis())
+        KitchenTimers.save = { timers.edit().putString("list", it).apply() }
+        KitchenTimers.save?.invoke(KitchenTimers.toJson(KitchenTimers.list, System.currentTimeMillis()))
+        for ((t, late) in ended) {
+            if (late < KitchenTimers.LATE_MS) android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ timerDone(t) }, 4000)
+            // Finie depuis plus longtemps : on le dit, sans sonner.
+            else if (late < 86_400_000L) notices.add(org.json.JSONObject().put("title", tr("Minuterie finie pendant que la tablette était arrêtée")).put("message", t.title).put("icon", "⏱️").put("color", "orange").toString())
+        }
         updater = Updater(this)
         alerts = PersonAlerts(this)
         safety = SafetyAlarm(this)
@@ -113,13 +123,13 @@ class App : Application() {
     /** Minuterie dont la fin n'a pas encore été confirmée (la carte doit être à l'écran). */
     var ringingTimer: KitchenTimer? = null
         private set
-    /** Défini par l'écran principal tant qu'il est visible. */
     /** Aperçu de la séquence de lancement d'une scène, demandé depuis la page web ; rend vrai si l'écran l'a affiché. */
     var onLaunchPreview: ((String) -> Boolean)? = null
     /** Aperçu d'un moment de l'accueil par priorité (« morning », « day », « evening »), demandé depuis la page web. */
     var onHomePreview: ((String) -> Boolean)? = null
     /** Dernier coup de sonnette vu (millisecondes), pour les cartes de l'accueil affichées « quand quelqu'un sonne ». */
     var lastRingAt = 0L
+    /** Défini par l'écran principal tant qu'il est visible. */
     var onTimerDone: ((KitchenTimer) -> Unit)? = null
 
     private fun timerDone(t: KitchenTimer) {

@@ -23,7 +23,7 @@ import org.json.JSONObject
  *
  * Le message est soit du texte simple, soit un JSON :
  *   {"title": "Lessive", "message": "La laveuse a terminé", "icon": "🧺",
- *    "duration": 30, "color": "#34C759", "image": "camera.sonnette_avant", "sound": true}
+ *    "duration": 30, "color": "#34C759", "image": "camera.porche", "sound": true}
  * duration = secondes (0 = jusqu'au toucher « OK »). image = caméra ou entité image de HA.
  */
 class Notice(

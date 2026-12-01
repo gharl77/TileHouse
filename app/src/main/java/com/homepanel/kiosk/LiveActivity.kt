@@ -245,7 +245,7 @@ class LiveActivity : Activity() {
                     else -> requestStream()
                 }
             }
-        }, 2000)
+        }, delay)
     }
 
     /** Lit les capteurs d'URL RTSP de l'appareil (les adresses internes de HA OS sont réécrites). */
@@ -271,6 +271,9 @@ class LiveActivity : Activity() {
     private fun requestStream() {
         if (triedHls) { showFailure(tr("Aucun flux n'a pu être lu.")); return }
         triedHls = true
+        // La caméra dit elle-même si Home Assistant peut la diffuser (fonction STREAM, bit 2) : sinon, la demande ne ferait qu'une erreur.
+        val features = app.ha.states[entityId]?.attrs?.int("supported_features")
+        if (features != null && features and 2 == 0) { fallbackRtsp(tr("Home Assistant ne fournit pas de flux pour cette caméra.")); return }
         status.text = tr("Demande du flux à Home Assistant…")
         status.visibility = View.VISIBLE
         // HA peut retenir la playlist très longtemps : on abandonne après 25 s.

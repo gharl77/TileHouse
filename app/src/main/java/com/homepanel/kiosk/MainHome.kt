@@ -64,27 +64,30 @@ internal fun MainActivity.showHome() {
 
 /** Météo et agenda côte à côte. */
 internal fun MainActivity.addWeatherAgenda(weather: Boolean = true, agenda: Boolean = true, opts: HomeFlow.Options? = null) {
-    val cards = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-    val w = WeatherCard(this).also { weatherCard = it }
-    w.isClickable = true
-    w.setOnClickListener { showHourlyForecast() }
-    // Accueil par priorité : nombre de jours de prévision, et étendue de l'agenda.
-    if (opts != null) w.forecastDays = opts.int("weather", "days", 5)
-    w.update(app.ha.states[cfg.weatherEntity].takeIf { cfg.weatherEntity.isNotEmpty() })
-    w.updateForecast(forecast)
-    val c = CalendarCard(this).also { calendarCard = it }
-    if (opts != null) { c.days = opts.int("agenda", "days", 0); c.lines = opts.int("agenda", "lines", 6).coerceIn(2, 12) }
-    c.onEvent = { ev -> showEventDetail(c, ev) }
-    c.setEvents(if (cfg.calendars.isEmpty()) emptyList() else events)
-    cards.addView(w, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginEnd = dp(12) })
-    cards.addView(c, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
-    // Sections masquées dans les réglages : l'autre carte prend toute la largeur ; sans les deux, la rangée disparaît.
+    // Seules les cartes montrées sont créées : une carte cachée prendrait, dans weatherCard ou calendarCard, la place de celle
+    // qu'on voit, qui ne serait plus mise à jour.
     val showW = weather && cfg.shows("weather"); val showC = agenda && cfg.shows("agenda")
-    w.visibility = if (showW) View.VISIBLE else View.GONE
-    c.visibility = if (showC) View.VISIBLE else View.GONE
-    if (!showC) (w.layoutParams as LinearLayout.LayoutParams).marginEnd = 0
-    cards.visibility = if (showW || showC) View.VISIBLE else View.GONE
-    content.addView(cards, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+    if (!showW && !showC) return
+    val cards = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    if (showW) {
+        val w = WeatherCard(this).also { weatherCard = it }
+        w.isClickable = true
+        w.setOnClickListener { showHourlyForecast() }
+        // Accueil par priorité : nombre de jours de prévision, et étendue de l'agenda.
+        if (opts != null) w.forecastDays = opts.int("weather", "days", 5)
+        w.update(app.ha.states[cfg.weatherEntity].takeIf { cfg.weatherEntity.isNotEmpty() })
+        w.updateForecast(forecast)
+        // Section masquée dans les réglages : l'autre carte prend toute la largeur.
+        cards.addView(w, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { if (showC) marginEnd = dp(12) })
+    }
+    if (showC) {
+        val c = CalendarCard(this).also { calendarCard = it }
+        if (opts != null) { c.days = opts.int("agenda", "days", 0); c.lines = opts.int("agenda", "lines", 6).coerceIn(2, 12) }
+        c.onEvent = { ev -> showEventDetail(c, ev) }
+        c.setEvents(if (cfg.calendars.isEmpty()) emptyList() else events)
+        cards.addView(c, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+    }
+    content.addView(cards, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(if (opts == null) 4 else 10) })
 }
 
 /** Pièces regroupées par palier (étage) de Home Assistant : accueil en disposition classique. */
@@ -132,7 +135,7 @@ internal fun MainActivity.addHomeCameras() {
             v.name = Present.displayName(re, app.ha.states[re.id], "")
             v.setOnClickListener { openLive(re, HOME_SHELF) }
             grid.addView(v)
-            cameraTiles[re.id] = v
+            cameraTiles.add(re.id, v)
         }
         content.addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         handler.post(snapshotTick)
@@ -408,7 +411,7 @@ internal fun MainActivity.nowPlayingCard(e: EntityState): View {
             poster.imageTintList = null
             // Une image remplit le cadre, rognée sur les bords s'il le faut ; un logo se montre en entier.
             poster.scaleType = if (Channels.isLogo(url)) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
-            if (Channels.isLogo(url) && !url.startsWith("teams:")) poster.setPadding(dp(18), dp(18), dp(18), dp(18))
+            if (Channels.isFile(url)) poster.setPadding(dp(18), dp(18), dp(18), dp(18))
             poster.setImageBitmap(bmp)
         }
     }
@@ -547,7 +550,7 @@ internal fun MainActivity.showPlayingPosters(players: List<EntityState>) {
                 if (bmp == null || bmp.height == 0) return@load
                 img.imageTintList = null
                 img.scaleType = if (Channels.isLogo(url)) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
-                if (Channels.isLogo(url) && !url.startsWith("teams:")) { val pad = fh / 6; img.setPadding(pad, pad, pad, pad) }
+                if (Channels.isFile(url)) { val pad = fh / 6; img.setPadding(pad, pad, pad, pad) }
                 img.setImageBitmap(bmp)
             }
         }
@@ -702,7 +705,7 @@ internal fun MainActivity.loadHomeData() {
                 events = collected.filter { it.allDay || it.start.time > now - 3_600_000L }.sortedBy { it.start }
                 calendarCard?.setEvents(events)
                 // L'agenda « s'il reste un événement aujourd'hui » se montre ou se masque à l'arrivée des événements.
-                for (r in priorityRefresh) r()
+                refreshPriorityCards()
             }
         }
     }

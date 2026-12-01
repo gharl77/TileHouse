@@ -326,7 +326,7 @@ class ControlDialog(private val act: Activity, private val id: String, title: St
 
     private fun refreshClimate(e: EntityState?) {
         val a = e?.attrs
-        val on = e != null && e.state != "off" && !Present.unavailable(e)
+        val on = e != null && e.state != "off" && !Present.lost(e)
         if (on) lastMode = e?.state
         val target = a?.dbl("temperature")
         if (pendingTarget == null && dial?.dragging != true) {

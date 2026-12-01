@@ -59,7 +59,7 @@ internal fun MainActivity.showRoom() {
             v.name = Present.displayName(re, app.ha.states[re.id], room.name)
             v.setOnClickListener { openLive(re, room) }
             grid.addView(v)
-            cameraTiles[re.id] = v
+            cameraTiles.add(re.id, v)
         }
         if (playersBesideCamera) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -112,19 +112,21 @@ internal fun MainActivity.deviceTile(re: RoomEntity, room: Room): TileView {
     t.setOnLongClickListener { openDetail(re, room); true }
     // Lumière à intensité variable : glisser à gauche ou à droite sur la tuile règle la luminosité.
     if (Present.domain(re.id) == "light") {
-        t.slideFrom = { app.ha.states[re.id]?.takeIf { Present.supportsBrightness(it) && !Present.unavailable(it) }?.let { Present.brightnessPct(it) ?: 0 } }
+        t.slideFrom = { app.ha.states[re.id]?.takeIf { Present.supportsBrightness(it) && !Present.lost(it) }?.let { Present.brightnessPct(it) ?: 0 } }
         t.onSlide = { v -> if (!haOffline()) { Present.setBrightness(app.ha, re.id, v); t.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) } }
     }
-    tiles[re.id] = t to re
+    tiles.add(re.id, t to re)
     return t
 }
 
 internal fun MainActivity.refreshSnapshots() {
-    for ((id, v) in cameraTiles) {
+    for ((id, v) in cameraTiles.all()) {
+        // Une vignette dans une carte masquée (carte sous condition) n'a pas besoin d'image.
+        if (!v.isShown) continue
         val w = if (v.width > 0) v.width else dp(400)
         app.snapshots.load(id, w) { bmp ->
             // La pièce a pu changer entre-temps : on libère l'image si la vignette n'est plus affichée.
-            if (bmp != null && cameraTiles[id] === v && v.isAttachedToWindow) v.setBitmap(bmp) else bmp?.recycle()
+            if (bmp != null && cameraTiles[id].any { it === v } && v.isAttachedToWindow) v.setBitmap(bmp) else bmp?.recycle()
         }
     }
 }
@@ -144,7 +146,7 @@ internal fun MainActivity.bindTile(t: TileView, re: RoomEntity, room: Room) {
     }
     // Lumière à intensité variable allumée : son niveau remplit la tuile.
     val level = e?.takeIf { it.domain == "light" && Present.supportsBrightness(it) }?.let { Present.brightnessPct(it) }
-    t.bind(Present.displayName(re, e, room.name), status, Present.active(e), Present.unavailable(e), Present.accent(e), Present.icon(re.id, e), level,
+    t.bind(Present.displayName(re, e, room.name), status, Present.active(e), Present.lost(e), Present.accent(e), Present.icon(re.id, e), level,
         switchable = Present.domain(re.id) in setOf("light", "switch", "input_boolean", "fan"))
 }
 

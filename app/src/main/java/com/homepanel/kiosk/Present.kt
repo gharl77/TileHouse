@@ -25,7 +25,16 @@ object Present {
     /** Nombre affiché ; une petite valeur négative arrondie à zéro s'écrit « 0 », pas « -0 ». */
     fun num(v: Double): String = nf.format(v).let { if (it.trimStart('-', '−').all { c -> c == '0' || c == ',' || c == '.' }) it.trimStart('-', '−') else it }
 
-    fun unavailable(e: EntityState?) = e == null || e.state == "unavailable"
+    /** Domaines dont l'état « inconnu » est normal : une scène jamais lancée, un bouton jamais touché, une caméra au repos. */
+    private val STATELESS = setOf("scene", "script", "button", "input_button", "event", "camera")
+
+    /** Ne sait-on rien de l'état présent de cet appareil ? Sa tuile est alors grisée, et ne dit ni « éteint » ni « fermé ». */
+    fun lost(e: EntityState?) = e == null || e.state == "unavailable" || unknown(e)
+    private fun unknown(e: EntityState) = e.state == "unknown" && e.domain !in STATELESS && e.domain != "sensor"
+
+    /** Porte de garage, portail, porte motorisée : un volet pour Home Assistant, une porte pour la maison. */
+    private val GATES = setOf("garage", "door", "gate")
+    fun isGate(e: EntityState?) = e != null && e.domain == "cover" && e.attrs.str("device_class") in GATES
 
     fun active(e: EntityState?): Boolean {
         if (e == null) return false
@@ -77,7 +86,11 @@ object Present {
     fun status(e: EntityState?): String {
         if (e == null) return "…"
         val s = e.state
+        // Une serrure qui ne répond pas, ou qui vient de bouger : jamais « verrouillée » sans qu'elle l'ait confirmé.
+        if (e.domain == "lock" && e.silent) return if (HomeCare.settling(e, System.currentTimeMillis())) tr("Vérification…") else tr("Sans réponse")
         if (s == "unavailable") return tr("Non disponible")
+        // « Inconnu » n'est ni éteint, ni fermé, ni sec : on le dit.
+        if (unknown(e)) return tr("État inconnu")
         val a = e.attrs
         return when (e.domain) {
             "light" -> if (s == "on") brightnessPct(e)?.let { "${tr("Allumé")} · $it %" } ?: tr("Allumé") else tr("Éteint")
@@ -107,7 +120,7 @@ object Present {
             "camera" -> if (s == "streaming" || s == "recording") tr("En direct") else tr("Caméra")
             "script", "button", "input_button" -> if (s == "on") tr("En cours…") else tr("Exécuter")
             "media_player" -> when (s) {
-                "playing" -> a.str("media_title").ifEmpty { "Lecture" }
+                "playing" -> a.str("media_title").ifEmpty { tr("Lecture") }
                 "paused" -> tr("En pause")
                 "off" -> tr("Éteint")
                 "standby" -> tr("Veille")
@@ -207,7 +220,7 @@ object Present {
             "returning" -> tr("Retour à la base")
             "paused" -> tr("En pause")
             "idle" -> tr("Arrêté")
-            "error" -> tr("Erreur") + a.str("error").takeIf { it.isNotEmpty() && it != "No error" }?.let { " : $it" }.orEmpty()
+            "error" -> tr("Erreur") + a.str("error").takeIf { it.isNotEmpty() && it != "No error" }?.let { I18n.colon + it }.orEmpty()
             else -> e.state
         }
         val bat = a.int("battery_level") ?: a.int("battery")
@@ -221,7 +234,7 @@ object Present {
             "switch" -> if (dc == "outlet") R.drawable.ic_outlet else R.drawable.ic_power
             "input_boolean" -> R.drawable.ic_toggle
             "fan" -> R.drawable.ic_fan
-            "cover" -> if (isCurtain(id, e)) R.drawable.ic_curtain else R.drawable.ic_blinds
+            "cover" -> if (isGate(e)) R.drawable.ic_door else if (isCurtain(id, e)) R.drawable.ic_curtain else R.drawable.ic_blinds
             "lock" -> if (e?.state == "locked") R.drawable.ic_lock else R.drawable.ic_lock_open
             "climate" -> R.drawable.ic_thermostat
             "sensor" -> when (dc) {
@@ -254,7 +267,8 @@ object Present {
             "light" -> lightColor(e)
             "switch", "input_boolean", "automation" -> 0xFF34C759.toInt()
             "fan" -> 0xFF30B0C7.toInt()
-            "cover" -> 0xFF0A84FF.toInt()
+            // Une porte de garage ouverte se remarque comme les autres portes.
+            "cover" -> if (isGate(e)) 0xFFFF9F0A.toInt() else 0xFF0A84FF.toInt()
             "climate" -> when (e.attrs.str("hvac_action").ifEmpty { e.state }) {
                 "heating", "heat" -> 0xFFFF7A00.toInt()
                 "cooling", "cool" -> 0xFF0A84FF.toInt()
@@ -300,7 +314,8 @@ object Present {
         return when (domain(id)) {
             "light", "switch" -> if (s == "on") tr("Éteindre") else tr("Allumer")
             "lock" -> if (s == "locked" || s == "locking") tr("Déverrouiller") else tr("Verrouiller")
-            "cover" -> when (s) { "opening", "closing" -> tr("Arrêter"); "open" -> tr("Fermer"); else -> tr("Ouvrir") }
+            // Une porte de garage se ferme d'ici, mais ne s'ouvre pas d'un bouton dans une liste.
+            "cover" -> when (s) { "opening", "closing" -> tr("Arrêter"); "open" -> tr("Fermer"); else -> if (isGate(e)) null else tr("Ouvrir") }
             else -> null
         }
     }
@@ -345,7 +360,8 @@ object Present {
         val s = e?.state
         when (d) {
             "light", "switch", "input_boolean", "fan", "automation" -> ha.callService(d, "toggle", id)
-            "cover" -> ha.callService(d, when (s) { "opening", "closing" -> "stop_cover"; "open" -> "close_cover"; else -> "open_cover" }, id)
+            // Position inconnue : on n'ouvre rien au hasard, la fenêtre de l'appareil laisse choisir.
+            "cover" -> if (s == null || isSilent(s)) return false else ha.callService(d, when (s) { "opening", "closing" -> "stop_cover"; "open" -> "close_cover"; else -> "open_cover" }, id)
             "lock" -> ha.callService(d, if (s == "locked") "unlock" else "lock", id)
             "scene", "script" -> ha.callService(d, "turn_on", id)
             "button", "input_button" -> ha.callService(d, "press", id)
@@ -356,8 +372,8 @@ object Present {
     }
 
     /**
-     * Home Assistant colle le nom de l'appareil devant celui du capteur : « Réfrigérateur Porte du réfrigérateur ».
-     * Quand les premiers mots (un à trois) reviennent tels quels dans la suite, on les retire : « Porte du réfrigérateur ».
+     * Home Assistant colle le nom de l'appareil devant celui du capteur : « Séchoir Porte du séchoir ».
+     * Quand les premiers mots (un à trois) reviennent tels quels dans la suite, on les retire : « Porte du séchoir ».
      */
     fun tidyName(name: String): String {
         val words = name.trim().split(Regex("\\s+"))
@@ -394,8 +410,8 @@ object Present {
             "climate" -> "climate"
             "light" -> "light"
             "lock" -> "lock"
-            // Stores, rideaux, volets ; une porte de garage ou un portail n'est pas un store.
-            "cover" -> if (dc in setOf("garage", "door", "gate")) null else "cover"
+            // Stores, rideaux, volets ; une porte de garage ou un portail est une porte.
+            "cover" -> if (dc in GATES) "door" else "cover"
             "binary_sensor" -> when (dc) {
                 "door", "garage_door", "opening" -> "door"
                 "window" -> "window"
@@ -448,6 +464,14 @@ object Present {
         return head + chips.filter { it.kind !in STANDING }
     }
 
+    /**
+     * Un appareil figure-t-il dans la fenêtre ouverte depuis une pastille [kind] de l'accueil ? Ce que la pastille compte :
+     * ce qui est allumé, ouvert ou déverrouillé, et les serrures qui ne répondent pas ; l'inverse si son état normal est
+     * « allumé / ouvert » ([flipped]).
+     */
+    fun listed(kind: String, e: EntityState?, flipped: Boolean): Boolean =
+        if (flipped) atRest(kind, e) else active(e) || (kind == "lock" && e != null && (e.silent || e.state == "locking"))
+
     /** Types dont l'utilisateur peut choisir l'état normal (voir [chips]). */
     val NORMAL_KINDS = listOf("light", "cover", "door", "window")
 
@@ -457,7 +481,7 @@ object Present {
      */
     fun atRest(kind: String, e: EntityState?): Boolean {
         if (e == null || e.state == "unavailable" || e.state == "unknown") return false
-        return if (kind == "cover") !active(e) else e.state == "off"
+        return if (e.domain == "cover") !active(e) else e.state == "off"
     }
 
     /**
@@ -465,13 +489,13 @@ object Present {
      * [normalOn] : les types ([NORMAL_KINDS]) dont l'état normal est « allumé / ouvert ». Leur pastille ne dit plus ce qui
      * est allumé ou ouvert mais ce qui s'en écarte (« 2 stores fermés »), et disparaît quand tout est normal.
      */
-    fun chips(room: Room, states: Map<String, EntityState>, normalOn: Set<String> = emptySet()): List<Chip> {
+    fun chips(room: Room, states: Map<String, EntityState>, normalOn: Set<String> = emptySet(), now: Long = System.currentTimeMillis()): List<Chip> {
         var lightsOff = 0; var doorsClosed = 0; var windowsClosed = 0; var coversClosed = 0; var curtainsClosed = 0
         var tSum = 0.0; var tN = 0; var tUnit = ""
         var hSum = 0.0; var hN = 0
         val thermostats = ArrayList<Chip>()
         var lights = 0
-        var locks = 0; var unlocked = 0; var jammed = 0; var silent = 0
+        var locks = 0; var unlocked = 0; var jammed = 0; var silent = 0; var settling = 0
         var doorsOpen = 0
         var windowsOpen = 0
         var coversOpen = 0; var curtainsOpen = 0
@@ -481,9 +505,10 @@ object Present {
         var smoke = 0; var smokeOn = 0; var coOn = 0
         for (re in room.entities) {
             val e = states[re.id] ?: continue
-            // Une serrure qui ne répond plus compte quand même : on ne sait pas si la porte est verrouillée.
-            if (e.domain == "lock" && (e.state == "unavailable" || e.state == "unknown")) { locks++; silent++; continue }
-            if (e.state == "unavailable" || e.state == "unknown") continue
+            // Une serrure qui ne répond plus compte quand même : on ne sait pas si la porte est verrouillée. Juste après une
+            // manœuvre (ou pendant), on lui laisse le temps de confirmer avant de le dire.
+            if (HomeCare.unconfirmed(e)) { locks++; if (HomeCare.settling(e, now)) settling++ else silent++; continue }
+            if (e.silent) continue
             val dc = e.attrs.str("device_class")
             val on = e.state == "on"
             when (e.domain) {
@@ -506,10 +531,10 @@ object Present {
                 "climate" -> thermostats.add(Chip(R.drawable.ic_thermostat, climateChip(e), kind = "climate", entity = e.id,
                     iconTint = when (e.attrs.str("hvac_action")) { "heating" -> 0xFFFF7A00.toInt(); "cooling" -> 0xFF4DB8FF.toInt(); else -> null }))
                 "light" -> if (on) lights++ else lightsOff++
-                "cover" -> if (dc !in setOf("garage", "door", "gate")) { if (active(e)) { coversOpen++; if (isCurtain(e.id, e)) curtainsOpen++ } else { coversClosed++; if (isCurtain(e.id, e)) curtainsClosed++ } }
+                "cover" -> if (dc in GATES) { if (active(e)) doorsOpen++ else doorsClosed++ } else { if (active(e)) { coversOpen++; if (isCurtain(e.id, e)) curtainsOpen++ } else { coversClosed++; if (isCurtain(e.id, e)) curtainsClosed++ } }
                 "lock" -> {
                     locks++
-                    if (e.state == "jammed") jammed++ else if (e.state != "locked" && e.state != "locking") unlocked++
+                    if (e.state == "jammed") jammed++ else if (e.state != "locked") unlocked++
                 }
                 "binary_sensor" -> when (dc) {
                     "door", "garage_door", "opening" -> { if (on) doorsOpen++ else doorsClosed++ }
@@ -534,6 +559,7 @@ object Present {
             jammed > 0 -> Chip(R.drawable.ic_lock_open, tr("Serrure bloquée"), 2, "lock")
             unlocked > 0 -> Chip(R.drawable.ic_lock_open, if (locks == 1) tr("Déverrouillé") else plural(unlocked, "1 " + tr("déverrouillée"), tr("déverrouillées")), 1, "lock")
             silent > 0 -> Chip(R.drawable.ic_lock_open, plural(silent, tr("Serrure sans réponse"), tr("serrures sans réponse")), 1, "lock")
+            settling > 0 -> Chip(R.drawable.ic_lock, tr("Vérification de la serrure…"), kind = "lock")
             else -> Chip(R.drawable.ic_lock, tr("Verrouillé"), kind = "lock")
         })
         if ("door" in normalOn) { if (doorsClosed > 0) out.add(Chip(R.drawable.ic_door, plural(doorsClosed, tr("Porte fermée"), tr("portes fermées")), 1, "door")) }

@@ -122,7 +122,8 @@ fun Activity.settingRow(
         tag = "subtitle"
     })
     addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-    if (trailing != null) addView(trailing)
+    // Un peu d'air entre le texte et le contrôle.
+    if (trailing != null) { addView(trailing); (trailing.layoutParams as LinearLayout.LayoutParams).marginStart = dp(12) }
     if (chevron) addView(ImageView(context).apply {
         setImageResource(R.drawable.ic_chevron)
         imageTintList = ColorStateList.valueOf(0x66FFFFFF)
@@ -223,7 +224,8 @@ class Segmented(act: Activity, titles: List<String>, private val onSelect: (Int)
                 setOnClickListener { select(i) }
             }
             items.add(tv)
-            addView(tv, LayoutParams(0, WRAP_CONTENT, 1f))
+            // Chaque onglet a la place de son texte, et se partage le reste : « Appearance » et « Connection » ne sont plus coupés.
+            addView(tv, LayoutParams(WRAP_CONTENT, WRAP_CONTENT, 1f))
         }
     }
     fun select(i: Int) {

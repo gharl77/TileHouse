@@ -74,7 +74,7 @@ class MainActivity : Activity(), HaClient.Listener {
     internal lateinit var emptyText: TextView
     internal lateinit var dimView: DimScreen
 
-    internal val tiles = HashMap<String, Pair<TileView, RoomEntity>>()
+    internal val tiles = Views<Pair<TileView, RoomEntity>>()
     internal val roomTiles = HashMap<Int, TileView>()
     internal var weatherCard: WeatherCard? = null
     internal var calendarCard: CalendarCard? = null
@@ -104,8 +104,7 @@ class MainActivity : Activity(), HaClient.Listener {
             if (roomIndex == HOME && System.currentTimeMillis() - homeDataAt > 15 * 60_000L) loadHomeData()
             // Thème automatique : à minuit le fond et la salutation suivent la nouvelle date. Photo Immich du jour : vérifiée ici aussi.
             if (cfg.theme == Themes.AUTO && cfg.activeTheme != shownTheme) {
-                shownTheme = cfg.activeTheme
-                root.background = Themes.background(this@MainActivity, cfg)
+                setBackdrop()
                 if (roomIndex == HOME) updateHomeHeader()
                 app.mqtt.publishSettings()
             }
@@ -116,6 +115,10 @@ class MainActivity : Activity(), HaClient.Listener {
             // Icône « Ce matin » : apparaît / disparaît à l'heure choisie ; pastille de pointe (« en cours ») à jour.
             updateMorningButton()
             if (roomIndex == HOME && peaks.isNotEmpty()) { updateHomeHeader(); if (Skin.gauges && cfg.weatherEntity.isNotEmpty()) weatherCard?.update(app.ha.states[cfg.weatherEntity]) }
+            // Une serrure muette passe de « vérification » à « sans réponse » sans qu'aucun état ne change : on relit les pastilles.
+            if (app.ha.states.values.any { it.domain == "lock" && it.silent }) {
+                if (roomIndex == HOME) updateHomeHeader() else cfg.rooms.getOrNull(roomIndex)?.let { updateChips(it) }
+            }
             checkPeakReminder()
             checkReminders()
             followMoment()
@@ -242,8 +245,9 @@ class MainActivity : Activity(), HaClient.Listener {
             val outer = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             outer.addView(rail, LinearLayout.LayoutParams(dp(96), MATCH_PARENT))
             outer.addView(col, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
-            root.addView(outer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        } else root.addView(col, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            stage = outer
+        } else stage = col
+        root.addView(stage, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
         emptyBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
         emptyText = label(20f, Skin.ink).apply { gravity = Gravity.CENTER }
@@ -260,6 +264,14 @@ class MainActivity : Activity(), HaClient.Listener {
         dimView = DimScreen(this)
         root.addView(dimView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         setContentView(root)
+    }
+
+    /** Le tableau de bord, et son fond : masqués pendant la veille, qui les recouvre (sinon ils seraient redessinés sous elle). */
+    private lateinit var stage: View
+    private var backdrop: android.graphics.drawable.Drawable? = null
+    private fun setBackdrop() {
+        backdrop = Themes.background(this, cfg); shownTheme = cfg.activeTheme
+        root.background = if (dimmed) null else backdrop
     }
 
     internal var railBox: LinearLayout? = null
@@ -318,7 +330,7 @@ class MainActivity : Activity(), HaClient.Listener {
             homeDataAt = 0L // météo/calendriers peuvent avoir changé : on recharge
             if (!dimmed) applyBrightness() else { shownDimStyle = ""; updateDimScreen() }
             updateMotion()
-            root.background = Themes.background(this, cfg); shownTheme = cfg.activeTheme
+            setBackdrop()
             rebuild()
             updateStatus(app.ha.status)
         }
@@ -328,7 +340,7 @@ class MainActivity : Activity(), HaClient.Listener {
         super.onResume()
         if (Skin.signatureOf(cfg) != Skin.signature) { recreate(); return }
         hideSystemUi()
-        root.background = Themes.background(this, cfg); shownTheme = cfg.activeTheme
+        setBackdrop()
         app.ha.setEntities(cfg.allEntityIds())
         app.ha.addListener(this)
         app.configListeners.add(onConfigChanged)
@@ -472,7 +484,7 @@ class MainActivity : Activity(), HaClient.Listener {
         nowPlayingBox = null
         homePreviewBox = null
         notesBox = null
-        attentionBox = null; infoLine = null; priorityRefresh.clear(); priorityKey = ""
+        attentionBox = null; infoLine = null; priorityRefresh.clear(); priorityLayout.clear(); priorityKey = ""; handler.removeCallbacks(priorityLater)
         birthdayBox = null
         trackerViews.clear()
         handler.removeCallbacks(snapshotTick)
@@ -513,11 +525,7 @@ class MainActivity : Activity(), HaClient.Listener {
      * ni ceux décochés d'office (porte du réfrigérateur…) tant qu'on ne les a pas recochés.
      */
     internal fun homeRoom(): Room = Room("__home", tr("Maison")).also { r ->
-        val hidden = cfg.summaryHidden.toSet(); val shown = cfg.summaryShown.toSet()
-        for (e in wholeHouse().entities) {
-            val st = app.ha.states[e.id]
-            if (!Choices.hidden(e.id, hidden, shown, Choices.summaryHiddenByDefault(e.id, st?.name ?: "", Present.chipKind(e.id, st)))) r.entities.add(e)
-        }
+        r.entities.addAll(Choices.counted(wholeHouse().entities, app.ha.states, cfg.summaryHidden.toSet(), cfg.summaryShown.toSet()))
     }
 
     /** Consommation d'aujourd'hui du premier capteur d'énergie, quand c'est un compteur cumulatif (pastille de l'accueil). */
@@ -536,11 +544,15 @@ class MainActivity : Activity(), HaClient.Listener {
     internal val trackerActive = HashMap<String, Boolean>()
     /** Rangée des messages pour la famille, en haut de l'accueil (null hors de l'accueil ou si la section est masquée). */
     internal var notesBox: LinearLayout? = null
-    /** Accueil par priorité : zone « À voir maintenant », ligne d'information, carte du soir et moment affiché. */
+    /** Accueil par priorité : zone « À voir maintenant », pastilles discrètes, carte du soir et moment affiché. */
     internal var attentionBox: LinearLayout? = null
     internal var infoLine: FlowLayout? = null
     /** Cartes de l'accueil par priorité qui se rafraîchissent à chaque changement d'état (nuit, énergie, musique). */
     internal val priorityRefresh = ArrayList<() -> Unit>()
+    /** Puis, une fois leur contenu à jour : celles qu'on montre ou qu'on masque, et la place qu'elles laissent. */
+    internal val priorityLayout = ArrayList<() -> Unit>()
+    /** Une carte devait paraître ou disparaître pendant qu'on touchait l'écran : on le fait un peu plus tard. */
+    internal val priorityLater = Runnable { if (roomIndex == HOME && priorityHome) refreshPriorityCards() }
     /** Premier moment où chaque type d'alerte a été vu : délai des types sans appareil daté. */
     internal val prioritySeen = HashMap<String, Long>()
     internal var shownMoment = ""
@@ -630,7 +642,7 @@ class MainActivity : Activity(), HaClient.Listener {
 
     // ------------------------------------------------------------ caméras
 
-    internal val cameraTiles = HashMap<String, CameraTileView>()
+    internal val cameraTiles = Views<CameraTileView>()
 
     /** Rafraîchit les snapshots de la pièce affichée toutes les 60 s (pas en veille). */
     internal val snapshotTick = object : Runnable {
@@ -674,6 +686,8 @@ class MainActivity : Activity(), HaClient.Listener {
                 if (app.ha.states[id]?.state == "playing") { if (id !in playStart) playStart[id] = SystemClock.uptimeMillis() } else playStart.remove(id)
             }
             updateHeaderPlaying()
+            // Le relevé note ce qui joue dans les pièces, que son affiche soit à l'écran ou non.
+            for ((e, _) in playersInRooms()) if (e.id in ids) PlayLog.note(e)
         }
         if (cfg.sportSensors.any { it in ids }) { updateScoresButton(); updateHomePreviews() }
         if (cfg.todoLists.any { it in ids }) { updateTodoButton(); todoPanel?.onEntities(ids); if (homePreviewBox != null) loadTodoPreviews() }
@@ -688,27 +702,30 @@ class MainActivity : Activity(), HaClient.Listener {
             handler.removeCallbacks(headerUpdate)
             handler.postDelayed(headerUpdate, 120)
             // Favoris et caméras de l'accueil (navigation latérale).
-            for (id in ids) tiles[id]?.let { (t, re) -> bindTile(t, re, HOME_SHELF) }
+            for (id in ids) for ((t, re) in tiles[id]) bindTile(t, re, HOME_SHELF)
             return
         }
         val room = cfg.rooms.getOrNull(roomIndex) ?: return
         var touched = false
         // Un capteur d'en-tête dont l'état vient d'arriver ne doit pas rester en tuile.
-        if (ids.any { tiles.containsKey(it) && Present.isHeaderSensor(it, app.ha.states[it]) }) {
+        if (ids.any { it in tiles && Present.isHeaderSensor(it, app.ha.states[it]) }) {
             handler.removeCallbacks(reshowRoom)
             handler.post(reshowRoom)
         }
-        for (id in ids) tiles[id]?.let { (t, re) -> bindTile(t, re, room); touched = true }
-        for (id in ids) cameraTiles[id]?.let { v -> room.find(id)?.let { v.name = Present.displayName(it, app.ha.states[id], room.name) } }
+        for (id in ids) for ((t, re) in tiles[id]) { bindTile(t, re, room); touched = true }
+        for (id in ids) for (v in cameraTiles[id]) room.find(id)?.let { v.name = Present.displayName(it, app.ha.states[id], room.name) }
         if (touched || ids.any { room.find(it) != null }) updateChips(room)
         if (media) updateNowPlaying()
     }
 
     override fun onHaStatus(status: HaClient.Status) {
         updateStatus(status)
+        // La fenêtre ouverte (détail, vérification) et l'accueil par priorité ne doivent rien affirmer sans Home Assistant.
+        chipDetailRefresh?.invoke()
+        if (roomIndex == HOME && priorityHome) updateHomeHeader()
         if (status == HaClient.Status.CONNECTED && roomIndex == HOME) loadHomeData()
         val room = cfg.rooms.getOrNull(roomIndex) ?: return
-        for ((t, re) in tiles.values) bindTile(t, re, room)
+        for ((_, tile) in tiles.all()) bindTile(tile.first, tile.second, room)
     }
 
     internal fun updateStatus(s: HaClient.Status) {
@@ -785,6 +802,8 @@ class MainActivity : Activity(), HaClient.Listener {
         dimmed = true
         dimView.visibility = View.VISIBLE
         dimView.bringToFront()
+        stage.visibility = View.INVISIBLE
+        root.background = null
         shownDimStyle = ""
         updateDimScreen()
         dimView.onShown(true)
@@ -825,6 +844,8 @@ class MainActivity : Activity(), HaClient.Listener {
         dimmed = false
         applyBrightness()
         if (was) app.mqtt.setScreenOff(false)
+        stage.visibility = View.VISIBLE
+        root.background = backdrop
         dimView.visibility = View.GONE
         dimView.onShown(false)
         if (was) motion?.rebaseline()
