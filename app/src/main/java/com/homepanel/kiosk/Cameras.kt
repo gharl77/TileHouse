@@ -38,15 +38,43 @@ class Snapshots(private val app: App) {
      * Charge le snapshot de la caméra. Si HA ne peut pas en fournir (caméras sur batterie,
      * ex. Eufy : erreur 500), on se rabat sur une image de l'appareil (ex. dernier événement).
      */
-    fun load(entityId: String, targetWidth: Int, cb: (Bitmap?) -> Unit) {
-        if (app.ha.demo) { main.post { cb(Demo.cameraImage(entityId, targetWidth)) }; return }
+    fun load(entityId: String, targetWidth: Int, cb: (Bitmap?) -> Unit) = loadFrom(entityId, targetWidth) { bmp, _ -> cb(bmp) }
+
+    /**
+     * Comme [load] ; [cb] reçoit aussi l'entité image dont vient l'image (null : la caméra l'a prise à l'instant). Une caméra
+     * sur batterie (Eufy) donne souvent l'image de son dernier événement : on le reconnaît en la comparant à celle-ci.
+     */
+    fun loadFrom(entityId: String, targetWidth: Int, cb: (Bitmap?, String?) -> Unit) {
+        if (app.ha.demo) { main.post { cb(Demo.cameraImage(entityId, targetWidth), null) }; return }
         fetch("/api/camera_proxy/$entityId", targetWidth) { bmp ->
-            if (bmp != null) { cb(bmp); return@fetch }
-            // Repli : image de l'appareil de la caméra (ex. dernier événement), trouvée dans HA.
             CameraResolver.resolve(app, entityId) { info ->
                 val img = info.images.firstOrNull()
-                if (img == null) cb(null) else fetch("/api/image_proxy/$img", targetWidth, cb)
+                when {
+                    bmp != null && img == null -> cb(bmp, null)
+                    bmp != null -> sameAsEvent(img!!, bmp) { same -> cb(bmp, if (same) img else null) }
+                    // Repli : image de l'appareil de la caméra (ex. dernier événement), trouvée dans HA.
+                    img == null -> cb(null, null)
+                    else -> fetch("/api/image_proxy/$img", targetWidth) { b -> cb(b, img) }
+                }
             }
+        }
+    }
+
+    /** Empreinte de l'image de chaque événement, gardée tant que l'entité image n'a pas changé. */
+    private val eventPrints = object : android.util.LruCache<String, IntArray>(16) {}
+
+    /** L'image [bmp] de la caméra est-elle celle de l'événement [image] ? Celle-ci n'est téléchargée qu'à chaque nouvel événement. */
+    private fun sameAsEvent(image: String, bmp: Bitmap, cb: (Boolean) -> Unit) {
+        val mine = ImagePrint.of(bmp)
+        // Sans l'heure de l'entité (pas encore suivie), l'empreinte ne sert que dix minutes.
+        val key = image + "@" + (app.ha.states[image]?.state ?: (System.currentTimeMillis() / 600_000L).toString())
+        eventPrints.get(key)?.let { cb(ImagePrint.same(mine, it)); return }
+        fetch("/api/image_proxy/$image", 160) { other ->
+            // Pas d'image d'événement (entité absente) : on ne la redemande pas avant le prochain événement.
+            if (other == null) { eventPrints.put(key, IntArray(0)); cb(false); return@fetch }
+            val print = ImagePrint.of(other); other.recycle()
+            eventPrints.put(key, print)
+            cb(ImagePrint.same(mine, print))
         }
     }
 
@@ -135,6 +163,14 @@ class CameraTileView(ctx: Context) : View(ctx) {
         set(v) { field = v; invalidate() }
     private var bitmap: Bitmap? = null
     private var loadedAt = 0L
+    /** Moment du chargement de l'image, à l'horloge murale (pour [describe]). */
+    var loadedWall = 0L
+        private set
+    /** Entité image de l'image affichée (null : l'image vient de la caméra elle-même). */
+    var source: String? = null
+    /** Ce que la vignette dit sous le nom (« il y a 3 j », « Hors ligne · pile 2 % ») et s'il faut le remarquer. */
+    var describe: ((CameraTileView) -> Pair<String, Boolean>)? = null
+        set(v) { field = v; invalidate() }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = GLASS }
     private val labelBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99000000.toInt() }
@@ -154,6 +190,7 @@ class CameraTileView(ctx: Context) : View(ctx) {
         val old = bitmap
         bitmap = b
         loadedAt = SystemClock.elapsedRealtime()
+        loadedWall = System.currentTimeMillis()
         paint.shader = BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
         updateMatrix()
         invalidate()
@@ -197,12 +234,11 @@ class CameraTileView(ctx: Context) : View(ctx) {
                 it.setBounds(l, t, l + s, t + s); it.draw(c)
             }
         }
-        // Étiquette : nom + âge du snapshot
+        // Étiquette : nom + âge de l'image (ou ce qui ne va pas : hors ligne, pile faible)
         val pad = context.dpf(10)
-        val age = if (loadedAt == 0L) "" else {
-            val min = (SystemClock.elapsedRealtime() - loadedAt) / 60_000
-            if (min < 1) tr("à l'instant") else if (I18n.english) "$min min ago" else "il y a $min min"
-        }
+        val told = describe?.invoke(this)
+        val age = told?.first ?: if (loadedAt == 0L) "" else CameraHealth.ago(SystemClock.elapsedRealtime() - loadedAt)
+        small.color = if (told?.second == true) 0xFFFFB300.toInt() else 0xCCFFFFFF.toInt()
         val label = TextUtils.ellipsize(name, text, width * 0.7f, TextUtils.TruncateAt.END).toString()
         val lw = max(text.measureText(label), small.measureText(age))
         val lh = -text.ascent() + text.descent() + (if (age.isEmpty()) 0f else -small.ascent() + small.descent())
@@ -260,12 +296,107 @@ class CameraInfo(
     val personSensors: List<String> = emptyList(),
     /** Sonnette : event.<cam>_doorbell (event_type ring) ou binary_sensor.<cam>_ringing. */
     val ringSensors: List<String> = emptyList(),
+    /** Lien de l'appareil (Eufy : binary_sensor.<cam>_connectivity) : « off » veut dire hors ligne. */
+    val links: List<String> = emptyList(),
+    /** Pile de l'appareil (Eufy : sensor.<cam>_battery). */
+    val batteries: List<String> = emptyList(),
 ) {
     val hasPtz get() = onvif || ptzButtons.isNotEmpty()
+    /** Événements de l'appareil (détection, sonnette) : leur heure dit de quand date l'image du dernier événement. */
+    val events get() = (personSensors + ringSensors).filter { it.startsWith("event.") }.distinct()
+    /** Entités dont dépend ce que dit la vignette : lien, pile, image de secours et événements. */
+    val health get() = (links + batteries + images.take(1) + events).distinct()
+}
+
+/** Empreinte d'une image (sa forme, et sa luminosité en 16 × 9 cases) : assez pour reconnaître la même photo réencodée. */
+object ImagePrint {
+    const val W = 16
+    const val H = 9
+
+    /**
+     * Moyenne de chaque case (pas un pixel pris au hasard, comme le ferait une réduction directe à 16 × 9 : la même photo,
+     * lue à deux tailles, donnerait deux empreintes différentes). Une rangée sur [step] et une colonne sur [step] suffisent.
+     */
+    fun of(bmp: Bitmap): IntArray {
+        val w = bmp.width; val h = bmp.height
+        if (w <= 0 || h <= 0) return IntArray(0)
+        val step = maxOf(1, w / 320)
+        val sum = LongArray(W * H); val count = IntArray(W * H); val row = IntArray(w)
+        for (y in 0 until h step step) {
+            bmp.getPixels(row, 0, w, 0, y, w, 1)
+            val line = y * H / h * W
+            for (x in 0 until w step step) { val i = line + x * W / w; sum[i] += lum(row[x]).toLong(); count[i]++ }
+        }
+        return intArrayOf(w * 1000 / h) + IntArray(W * H) { i -> if (count[i] == 0) 0 else (sum[i] / count[i]).toInt() }
+    }
+
+    private fun lum(c: Int) = ((c shr 16 and 0xFF) * 299 + (c shr 8 and 0xFF) * 587 + (c and 0xFF) * 114) / 1000
+
+    /** [px] : les W × H pixels ; la première case garde la forme de l'image (largeur / hauteur, en millièmes). */
+    fun of(px: IntArray, width: Int, height: Int): IntArray =
+        intArrayOf(if (height > 0) width * 1000 / height else 0) + IntArray(px.size) { i -> lum(px[i]) }
+
+    /** Même photo : même forme (à 3 % près) et presque les mêmes luminosités (écart moyen de moins de 3 sur 255). */
+    fun same(a: IntArray, b: IntArray): Boolean {
+        if (a.size != b.size || a.size < 2 || a[0] == 0 || b[0] == 0) return false
+        if (kotlin.math.abs(a[0] - b[0]) * 100 > 3 * maxOf(a[0], b[0])) return false
+        var diff = 0L
+        for (i in 1 until a.size) diff += kotlin.math.abs(a[i] - b[i])
+        return diff < 3L * (a.size - 1)
+    }
+}
+
+/** Ce que la vignette et le direct d'une caméra disent d'elle : âge de l'image, hors ligne, pile faible. */
+object CameraHealth {
+    /** Hors ligne : la caméra elle-même indisponible, ou son appareil qui dit avoir perdu le lien. */
+    fun offline(camera: EntityState?, links: List<EntityState?>) = camera?.state == "unavailable" ||
+        links.any { it != null && it.state == "off" && it.attrs.str("device_class") == "connectivity" }
+
+    /** Pile la plus basse de l'appareil, en %, ou null. */
+    fun battery(sensors: List<EntityState?>): Int? = sensors.mapNotNull { s ->
+        s?.takeIf { it.attrs.str("device_class") == "battery" && it.attrs.str("unit_of_measurement") == "%" }?.state?.toDoubleOrNull()?.let { Math.round(it).toInt() }
+    }.minOrNull()
+
+    /**
+     * Moment où l'image de secours a été prise : l'état de l'entité image (l'heure où elle a changé), sauf si le dernier
+     * événement de l'appareil est plus ancien. L'intégration a alors republié la même image, sans nouvel événement.
+     */
+    fun takenAt(image: EntityState?, events: List<EntityState?>): Long {
+        val at = image?.state?.let { iso(it) } ?: 0L
+        val last = events.mapNotNull { e -> e?.state?.let { iso(it) } }.maxOrNull() ?: 0L
+        return if (at > 0 && last > 0 && last < at - 60_000) last else at
+    }
+
+    fun iso(s: String): Long? = try { java.time.OffsetDateTime.parse(s).toInstant().toEpochMilli() } catch (_: Exception) { null }
+
+    /** « à l'instant », « il y a 12 min », « il y a 3 h », « il y a 11 j ». */
+    fun ago(ms: Long): String {
+        val min = ms / 60_000
+        return when {
+            min < 1 -> tr("à l'instant")
+            min < 60 -> if (I18n.english) "$min min ago" else "il y a $min min"
+            min < 48 * 60 -> if (I18n.english) "${min / 60} h ago" else "il y a ${min / 60} h"
+            else -> if (I18n.english) "${min / 1440} days ago" else "il y a ${min / 1440} j"
+        }
+    }
+
+    /** « pile 2 % » si [battery] est à [low] % ou moins (0 : jamais), sinon null. */
+    fun pile(battery: Int?, low: Int) = battery?.takeIf { low > 0 && it <= low }?.let { tr("pile") + " $it %" }
+
+    /**
+     * Ce que dit la vignette : « il y a 3 h », « Hors ligne · il y a 11 j · pile 2 % »… [takenAt] : moment de l'image
+     * (0 si inconnu). Le second élément dit s'il faut le remarquer (hors ligne ou pile faible).
+     */
+    fun note(offline: Boolean, battery: Int?, takenAt: Long, now: Long, low: Int): Pair<String, Boolean> {
+        val pile = pile(battery, low)
+        val parts = listOfNotNull(tr("Hors ligne").takeIf { offline }, takenAt.takeIf { it > 0 }?.let { ago(now - it) }, pile)
+        return parts.joinToString(" · ") to (offline || pile != null)
+    }
 }
 
 object CameraResolver {
     private val cache = HashMap<String, CameraInfo>()
+    private val LINK_WORDS = setOf("connectivity", "connected", "online", "connection", "connexion", "link")
 
     fun cached(cameraId: String) = cache[cameraId]
 
@@ -286,6 +417,13 @@ object CameraResolver {
     }
 
     private fun done(cameraId: String, related: List<String>, platform: String, cb: (CameraInfo) -> Unit) {
+        val info = build(cameraId, related, platform)
+        cache[cameraId] = info
+        cb(info)
+    }
+
+    /** Ce que l'appareil de [cameraId] offre, d'après les entités [related] de son appareil (vide : on essaie les noms Eufy). */
+    fun build(cameraId: String, related: List<String>, platform: String = ""): CameraInfo {
         val obj = cameraId.substringAfter('.')
         val images = related.filter { it.startsWith("image.") }.sortedBy { if ("last" in it || "event" in it) 0 else 1 }
             .ifEmpty { listOf("image.${obj}_last_event") }
@@ -306,6 +444,12 @@ object CameraResolver {
             if (dir != null && (isPtz || t.any { it in setOf("gauche", "droite", "haut", "bas") })) ptz.putIfAbsent(dir, b)
         }
         val switch = related.firstOrNull { it.startsWith("switch.") && ("rtsp" in it || it.endsWith("_stream") || "stream" in it.substringAfter('.').split('_')) }
+        // Santé : lien et pile de l'appareil, trouvés par leur nom ; leur classe est vérifiée une fois leur état connu.
+        fun tokens(id: String) = id.substringAfter('.').split('_')
+        val links = related.filter { it.startsWith("binary_sensor.") && tokens(it).any { t -> t in LINK_WORDS } }
+            .ifEmpty { if (related.isEmpty()) listOf("binary_sensor.${obj}_connectivity") else emptyList() }
+        val batteries = related.filter { it.startsWith("sensor.") && tokens(it).let { t -> t.last() in setOf("battery", "batterie", "level") && t.any { w -> w == "battery" || w == "batterie" } } }
+            .ifEmpty { if (related.isEmpty()) listOf("sensor.${obj}_battery") else emptyList() }
         // Détecteurs : binary_sensor « person », et entités event de détection (Eufy : event.<cam>_detection,
         // dont l'attribut event_type vaut person / motion / vehicle…).
         val persons = (related.filter { it.startsWith("binary_sensor.") && it.substringAfter('.').split('_').any { t -> t == "person" || t == "personne" || t == "human" } } +
@@ -314,9 +458,7 @@ object CameraResolver {
         val rings = related.filter { (it.startsWith("event.") || it.startsWith("binary_sensor.")) &&
             it.substringAfter('.').split('_').any { t -> t == "doorbell" || t == "ring" || t == "ringing" || t == "sonnette" && it.startsWith("event.") && "detection" !in it } }
             .filter { "detection" !in it && "volume" !in it }
-        val info = CameraInfo(images, streams, ptz, platform == "onvif", switch, persons, rings)
-        cache[cameraId] = info
-        cb(info)
+        return CameraInfo(images, streams, ptz, platform == "onvif", switch, persons, rings, links, batteries)
     }
 }
 

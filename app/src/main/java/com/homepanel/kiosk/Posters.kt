@@ -467,9 +467,9 @@ object Channels {
 /** Icône « télé » du bandeau : visible quand un lecteur joue, avec leur nombre s'il y en a plusieurs. La toucher montre les affiches. */
 class NowPlayingChip(ctx: Context) : android.widget.FrameLayout(ctx) {
     private var onOpen: () -> Unit = {}
-    private val badge = ctx.label(12f, Skin.onPrimary, true).apply {
+    private val badge = ctx.label(12f, Skin.badge(ctx).second, true).apply {
         gravity = android.view.Gravity.CENTER
-        background = roundRect(Skin.accent, ctx.dpf(10))
+        background = Skin.badge(ctx).first
         setPadding(ctx.dp(5), 0, ctx.dp(5), 0)
         minWidth = ctx.dp(20)
         visibility = View.GONE
@@ -478,8 +478,9 @@ class NowPlayingChip(ctx: Context) : android.widget.FrameLayout(ctx) {
     init {
         addView(ImageView(ctx).apply {
             setImageResource(R.drawable.ic_tv)
-            imageTintList = android.content.res.ColorStateList.valueOf(Skin.accent)
+            imageTintList = android.content.res.ColorStateList.valueOf(Skin.headerTint(true))
         }, LayoutParams(ctx.dp(30), ctx.dp(30), android.view.Gravity.CENTER))
+        Skin.headerButton(ctx, true)?.let { background = it }
         addView(badge, LayoutParams(LayoutParams.WRAP_CONTENT, ctx.dp(20), android.view.Gravity.TOP or android.view.Gravity.END))
         contentDescription = tr("En lecture")
         visibility = View.GONE

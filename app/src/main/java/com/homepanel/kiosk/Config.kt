@@ -554,7 +554,7 @@ class ConfigStore(ctx: Context) {
     private var demoCalendars = Demo.CALENDARS
     private var demoPersons = Demo.PERSONS
     /** Reconstruit la maison fictive (ex. après un changement de langue). */
-    fun resetDemo() { Demo.resetLists(); demoRooms = null; demoFloors = null; demoWeather = Demo.WEATHER; demoCalendars = Demo.CALENDARS; demoPersons = Demo.PERSONS }
+    fun resetDemo() { Demo.resetLists(); FamilyNotes.resetDemo(); demoRooms = null; demoFloors = null; demoWeather = Demo.WEATHER; demoCalendars = Demo.CALENDARS; demoPersons = Demo.PERSONS }
 
     // --- Page d'accueil
     var weatherEntity: String

@@ -23,6 +23,14 @@ import kotlin.math.roundToInt
 object Demo {
     private fun n(fr: String, en: String) = if (I18n.english) en else fr
 
+    /** Notifications d'exemple du centre de notifications : la démo ne montre jamais les vraies. */
+    fun notices(now: Long): List<StoredNotice> = listOf(
+        2 to org.json.JSONObject().put("title", n("On sonne à la porte", "Someone is at the door") + " · " + n("Sonnette", "Doorbell")).put("icon", "🔔").put("color", "blue").put("image", "camera.front_door"),
+        35 to org.json.JSONObject().put("title", n("Colis livré", "Package delivered")).put("message", n("Écouteurs (UPS)", "Headphones (UPS)")).put("icon", "📦").put("color", "orange"),
+        70 to org.json.JSONObject().put("title", n("Personne détectée", "Person detected") + " · " + n("Entrée de garage", "Driveway")).put("icon", "🚶").put("color", "orange").put("image", "camera.driveway"),
+        180 to org.json.JSONObject().put("title", n("Lessive terminée", "Laundry done")).put("message", n("La laveuse a fini son cycle.", "The washer finished its cycle.")).put("icon", "🧺").put("color", "green"),
+    ).mapIndexed { i, (min, o) -> StoredNotice(now - min * 60_000L + i, now - min * 60_000L, o.toString()) }
+
     // ------------------------------------------------------------ maison
 
     class DemoArea(val id: String, val fr: String, val en: String, val floor: String)

@@ -75,8 +75,34 @@ object Wallpapers {
 fun Context.label(size: Float, color: Int = Skin.ink, bold: Boolean = false, text: String = "") = TextView(this).apply {
     textSize = size * Skin.textScale
     setTextColor(color)
-    if (bold) typeface = Skin.bold
+    if (bold) typeface = Skin.bold else Skin.regular?.let { typeface = it }
     this.text = text
+}
+
+/**
+ * Titre d'une carte : [plain] le met en forme d'ordinaire. Une skin qui dessine des cartouches (bande dessinée) en fait un
+ * cartouche crème, en capitales, légèrement penché.
+ */
+fun Context.cardTitle(text: String, plain: TextView.() -> Unit = {}): TextView {
+    val bg = Skin.caption(this) ?: return label(17f, Skin.ink, true, text).apply(plain)
+    return label(19f, Skin.captionInk, false, text).apply {
+        Skin.titleFace?.let { typeface = it }
+        isAllCaps = Skin.titleCaps; letterSpacing = 0.06f
+        background = bg; setPadding(dp(10), dp(1), dp(10), dp(2)); rotation = -1.2f
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) }
+    }
+}
+
+/** Étiquette (auteur d'un message) : une petite étiquette dorée en bande dessinée, sinon un simple texte. */
+fun Context.tagLabel(text: String, plainColor: Int, size: Float = 13.5f): TextView {
+    val (bg, fg) = Skin.tag(this) ?: return label(size, plainColor, text = text)
+    return label(size, fg, true, text).apply { background = bg; setPadding(dp(8), dp(1), dp(8), dp(2)) }
+}
+
+/** Bouton rond de l'en-tête : fond et teinte de l'icône selon la skin ([active] : musique en cours, match en direct…). */
+fun styleHeaderButton(v: View, icon: ImageView?, active: Boolean) {
+    Skin.headerButton(v.context, active)?.let { v.background = it }
+    icon?.imageTintList = ColorStateList.valueOf(Skin.headerTint(active))
 }
 
 fun Context.roundIcon(iconRes: Int, sizeDp: Int, bg: Int, tint: Int, onClick: () -> Unit) = ImageView(this).apply {
@@ -232,6 +258,12 @@ class TileView(ctx: Context) : View(ctx) {
         val cx = pad + iconD / 2f
         val tx = pad + iconD + context.dpf(12)
         val k = look ?: return
+        // Ombre franche (bande dessinée) : la tuile laisse sa place à l'ombre, en bas à droite.
+        if (k.shadow != 0) {
+            val sh = context.dpf(k.shadowDp)
+            inner.set(sh, sh, w, h); bg.color = k.shadow; box(c, inner, bg)
+            rect.set(0f, 0f, w - sh, h - sh)
+        }
         // Fond, lueur intérieure, contour ou simple ligne : selon la skin (voir TileLook)
         if (k.fill != 0) { bg.color = k.fill; box(c, rect, bg) }
         if (k.glow != 0) for ((i, al) in GLOW.withIndex()) {
@@ -255,7 +287,7 @@ class TileView(ctx: Context) : View(ctx) {
         if (shown != null && shown > 0f) {
             if (cut > 0f) cutPath(clip, 0f, 0f, w, h, cut) else { clip.rewind(); clip.addRoundRect(rect, radius, radius, android.graphics.Path.Direction.CW) }
             levelPaint.color = (accent and 0x00FFFFFF) or (if (adjusting) 0x66000000 else 0x30000000)
-            c.save(); c.clipPath(clip); c.drawRect(0f, 0f, w * shown / 100f, h, levelPaint); c.restore()
+            c.save(); c.clipPath(clip); c.drawRect(0f, 0f, rect.width() * shown / 100f, rect.bottom, levelPaint); c.restore()
         }
         val status = if (adjusting) levelText(slideV.roundToInt()) else status
         if (k.iconCircle != 0) { circle.color = k.iconCircle; c.drawCircle(cx, cy, iconD / 2f, circle) }
@@ -386,7 +418,14 @@ class VerticalSlider(ctx: Context) : View(ctx) {
         c.drawRect(0f, 0f, width.toFloat(), level, track)
         c.drawRect(0f, level, width.toFloat(), height.toFloat(), fill)
         c.restoreToCount(sc)
+        // Bande dessinée : le curseur est cerné d'encre, et le niveau tracé d'un trait.
+        if (Skin.sliderInk != 0) {
+            val sw = context.dpf(3); outline.strokeWidth = sw; outline.color = Skin.sliderInk
+            if (value > 0f && value < 100f) c.drawLine(0f, level, width.toFloat(), level, outline)
+            rect.inset(sw / 2, sw / 2); c.drawRoundRect(rect, radius, radius, outline)
+        }
     }
+    private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
@@ -419,6 +458,9 @@ class VerticalSlider(ctx: Context) : View(ctx) {
 /** Titre de section ; dans le tableau de bord, une étiquette gravée : petites majuscules espacées. */
 fun Context.sectionLabel(text: String) = label(17f, Skin.fg(0xE6), true, text).apply {
     if (Skin.gauges) { this.text = text.uppercase(I18n.locale); textSize = 13f; letterSpacing = 0.16f; setTextColor(Skin.mute) }
+    // Bande dessinée : lettrage en capitales, de la couleur des titres.
+    Skin.titleFace?.let { typeface = it; isAllCaps = Skin.titleCaps; letterSpacing = 0.06f; textSize = 21f * Skin.textScale }
+    if (Skin.sectionColor != 0) setTextColor(Skin.sectionColor)
 }
 
 /** Chiffres à sept segments : quels segments (a à g, du haut dans le sens horaire, g au milieu) s'allument pour chaque chiffre. */

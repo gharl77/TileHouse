@@ -170,7 +170,7 @@ class MusicButton(ctx: Context) : ImageView(ctx) {
 
     fun set(visible: Boolean, playing: Boolean) {
         visibility = if (visible) View.VISIBLE else View.GONE
-        imageTintList = android.content.res.ColorStateList.valueOf(if (playing) Skin.accent else Skin.fg(0xE6))
+        styleHeaderButton(this, this, playing)
     }
 }
 

@@ -663,7 +663,7 @@ class SettingsActivity : Activity(), HaClient.Listener {
         urlEdit.setText(u)
         cfg.url = u
         cfg.token = t
-        if (cfg.demo) { cfg.demo = false; recreate() }
+        if (cfg.demo) { app.markDemo(false); recreate() }
         app.catalog = null
         app.ha.setEntities(cfg.allEntityIds())
         app.ha.configure(u, t)

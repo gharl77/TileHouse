@@ -228,7 +228,7 @@ class MqttDevice(private val app: App) : MqttClient.Listener {
     }
 
     /** Nombre de notifications non lues, pour Home Assistant. */
-    fun publishNotices() { if (client.connected) st("notifications_non_lues", app.notices.count.toString()) }
+    fun publishNotices() { if (client.connected) st("notifications_non_lues", app.notices.realCount.toString()) }
 
     fun setScreenOff(off: Boolean) { screenOff = off; st("ecran_veille", if (off) "ON" else "OFF") }
     fun setCurrentScreen(room: String?) { screenRoom = room; st("ecran", currentScreen) }

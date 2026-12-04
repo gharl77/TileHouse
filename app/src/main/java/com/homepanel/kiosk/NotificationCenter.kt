@@ -28,12 +28,12 @@ class BellView(ctx: Context) : FrameLayout(ctx) {
     init {
         addView(ImageView(ctx).apply {
             setImageResource(R.drawable.ic_bell)
-            imageTintList = ColorStateList.valueOf(Skin.fg(0xE6))
+            imageTintList = ColorStateList.valueOf(Skin.headerTint(false))
         }, LayoutParams(ctx.dp(30), ctx.dp(30), Gravity.CENTER))
         addView(badge, LayoutParams(WRAP_CONTENT, ctx.dp(20), Gravity.TOP or Gravity.END))
         setPadding(ctx.dp(6), ctx.dp(4), ctx.dp(4), ctx.dp(4))
         isClickable = true
-        background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Skin.fg(0x33)), null, oval(Skin.ink))
+        background = Skin.headerButton(ctx, false) ?: android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Skin.fg(0x33)), null, oval(Skin.ink))
         visibility = View.GONE
     }
 

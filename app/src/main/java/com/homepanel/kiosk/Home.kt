@@ -141,6 +141,8 @@ class WeatherCard(ctx: Context) : LinearLayout(ctx) {
         orientation = VERTICAL
         background = Skin.card(ctx, ctx.dpf(22))
         setPadding(ctx.dp(22), ctx.dp(18), ctx.dp(22), ctx.dp(18))
+        // Bande dessinée : la case a son cartouche, comme l'agenda.
+        if (Skin.caption(ctx) != null) addView(ctx.cardTitle(tr("Météo")))
         val top = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         top.addView(emoji, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = ctx.dp(14) })
         if (Skin.gauges) {
@@ -231,7 +233,7 @@ class CalendarCard(ctx: Context) : LinearLayout(ctx) {
         orientation = VERTICAL
         background = Skin.card(ctx, ctx.dpf(22))
         setPadding(ctx.dp(22), ctx.dp(18), ctx.dp(22), ctx.dp(18))
-        addView(ctx.label(17f, Skin.ink, true, tr("Agenda")))
+        addView(ctx.cardTitle(tr("Agenda")))
         addView(rows, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = ctx.dp(8) })
         setEvents(null)
     }

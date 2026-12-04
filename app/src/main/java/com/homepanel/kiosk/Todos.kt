@@ -56,9 +56,9 @@ object Todos {
 
 /** Icône « Listes » du bandeau, avec le nombre d'articles restants. */
 class TodoButton(ctx: Context) : FrameLayout(ctx) {
-    private val badge = ctx.label(12f, Skin.onPrimary, true).apply {
+    private val badge = ctx.label(12f, Skin.badge(ctx).second, true).apply {
         gravity = Gravity.CENTER
-        background = roundRect(Skin.accent, ctx.dpf(10))
+        background = Skin.badge(ctx).first
         setPadding(ctx.dp(5), 0, ctx.dp(5), 0)
         minWidth = ctx.dp(20)
     }
@@ -66,12 +66,12 @@ class TodoButton(ctx: Context) : FrameLayout(ctx) {
     init {
         addView(ImageView(ctx).apply {
             setImageResource(R.drawable.ic_list)
-            imageTintList = android.content.res.ColorStateList.valueOf(Skin.fg(0xE6))
+            imageTintList = android.content.res.ColorStateList.valueOf(Skin.headerTint(false))
         }, LayoutParams(ctx.dp(30), ctx.dp(30), Gravity.CENTER))
         addView(badge, LayoutParams(WRAP_CONTENT, ctx.dp(20), Gravity.TOP or Gravity.END))
         setPadding(ctx.dp(6), ctx.dp(4), ctx.dp(4), ctx.dp(4))
         isClickable = true
-        background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33FFFFFF), null, oval(android.graphics.Color.WHITE))
+        background = Skin.headerButton(ctx, false) ?: android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33FFFFFF), null, oval(android.graphics.Color.WHITE))
         contentDescription = tr("Listes")
         visibility = View.GONE
     }

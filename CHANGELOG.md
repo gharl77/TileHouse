@@ -2,6 +2,15 @@
 
 TileHouse uses calendar versioning: `YEAR.MONTH.N`.
 
+## 2026.12.1
+
+- **New skin: Comic book** (*Appearance → Skin*, also as night skin), in the style of a comic page at night: night-blue panels outlined in ink with a hard shadow, a gold banner for the header, rooms as tabs, cream captions on the cards, a gold tag for the author of a message, **NEW!** and **WRITE!** stars, comic lettering (Bangers and Comic Neue, under the SIL Open Font License). Every theme keeps its background, its decorations and its greeting, with a dot screen over it.
+- **Cameras tell how old their picture is.** Under its name, a camera said *just now* for any picture it had just downloaded, even one taken three days earlier. It now gives the age of the picture itself: a battery camera that gives the picture of its last event (Eufy) is recognised and dated from that event.
+- **An offline camera says so.** Its tile reads *Offline · 3 days ago · battery 4 %* in amber, and its live view says *Camera offline* right away instead of *Loading…* (it still tries, in case the camera answers).
+- **The battery chip names what matters.** When a doorbell, a camera, a lock or a smoke, gas or water detector is low, the chip says so by name: *Smoke Detector: battery 4 % · +1* instead of *2 low batteries*.
+- **Demo mode no longer shows your notifications.** The notification centre kept the house's real notifications in demo mode. It now shows examples (a doorbell, a parcel, someone in the driveway, the laundry); yours are kept aside and come back when you leave the demo, including by saving a real connection. Changing the language during the demo now translates its family messages too.
+- **The back key closes the timers panel**, like the other panels. It used to leave it open and go back to the home screen underneath.
+
 ## 2026.11.20
 
 A full review of the app, the settings page and the documentation.

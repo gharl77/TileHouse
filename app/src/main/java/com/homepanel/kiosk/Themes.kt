@@ -124,7 +124,17 @@ object Themes {
         get(cfg.activeTheme)?.let { return ThemeDrawable(ctx, it) }
         if (PhotoWallpaper.isPhoto(cfg.wallpaper))
             PhotoWallpaper.drawable(ctx, cfg.wallpaper, Skin.photoVeil(cfg.photoVeilLevel), cfg.wallpaperRev)?.let { return it }
-        return Wallpapers.skinned(cfg.wallpaper)
+        val plain = Wallpapers.skinned(cfg.wallpaper)
+        // Bande dessinée : la trame de points, aussi sur les fonds d'écran.
+        if (Skin.dots == 0) return plain
+        val dots = Dots(ctx)
+        return android.graphics.drawable.LayerDrawable(arrayOf(plain, object : Drawable() {
+            override fun draw(canvas: Canvas) = dots.draw(canvas, bounds)
+            override fun setAlpha(alpha: Int) {}
+            override fun setColorFilter(colorFilter: ColorFilter?) {}
+            @Deprecated("Deprecated in Java")
+            override fun getOpacity() = PixelFormat.TRANSLUCENT
+        }))
     }
 
     /** Titre de l'accueil : vœu de fête, ou salutation + motif de saison. */
@@ -134,8 +144,17 @@ object Themes {
     }
 }
 
+/** Trame de points de la skin (bande dessinée) : un point tous les 9 dp. */
+private class Dots(ctx: Context) {
+    private val d = ctx.resources.displayMetrics.density
+    private val paint = dotsPaint(Skin.dots, 9 * d, 1.3f * d)
+    fun draw(c: Canvas, b: android.graphics.Rect) { c.drawRect(b, paint) }
+}
+
 /** Dégradé + motifs semi-transparents, placés une fois pour toutes (pas d'animation). */
 private class ThemeDrawable(ctx: Context, private val theme: Themes.Theme) : Drawable() {
+    /** Trame de points de la skin (bande dessinée), entre le dégradé du thème et ses motifs. */
+    private val dots = if (Skin.dots != 0) Dots(ctx) else null
     private val gradient = GradientDrawable(GradientDrawable.Orientation.TL_BR, Skin.bgColors(theme.colors))
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { alpha = Skin.decorAlpha }
     private val density = ctx.resources.displayMetrics.density
@@ -163,6 +182,7 @@ private class ThemeDrawable(ctx: Context, private val theme: Themes.Theme) : Dra
 
     override fun draw(canvas: Canvas) {
         gradient.draw(canvas)
+        dots?.draw(canvas, bounds)
         val b = bounds
         for (it in items) {
             paint.textSize = it.size

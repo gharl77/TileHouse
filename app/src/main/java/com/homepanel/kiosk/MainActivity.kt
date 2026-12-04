@@ -146,28 +146,32 @@ class MainActivity : Activity(), HaClient.Listener {
 
         // En-tête : [‹] titre + sous-titre + pastilles, heure, menu
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP }
+        // Bande dessinée : l'en-tête est un bandeau doré cerné d'encre ; ses textes et ses boutons prennent l'encre du bandeau.
+        Skin.banner(this)?.let { header.background = it; header.gravity = Gravity.CENTER_VERTICAL; header.setPadding(dp(18), dp(8), dp(18 + 5), dp(8 + 5)) }
         backBtn = ImageView(this).apply {
             setImageResource(R.drawable.ic_back)
-            imageTintList = android.content.res.ColorStateList.valueOf(Skin.ink)
-            background = oval(Skin.soft)
+            imageTintList = android.content.res.ColorStateList.valueOf(Skin.bannerInk)
+            background = Skin.headerButton(this@MainActivity, false) ?: oval(Skin.soft)
             setPadding(dp(8), dp(8), dp(10), dp(8))
             setOnClickListener { goHome() }
             visibility = View.GONE
         }
         header.addView(backBtn, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(16); topMargin = dp(2) })
         val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        titleView = label(34f, Skin.ink, true)
-        subtitleView = label(16f, Skin.fg(0xCC))
+        titleView = label(34f, Skin.bannerInk, true).apply {
+            Skin.titleFace?.let { typeface = it; isAllCaps = Skin.titleCaps; letterSpacing = 0.06f; textSize = 42f * Skin.textScale; includeFontPadding = false }
+        }
+        subtitleView = label(16f, Skin.headerFg(0xCC), Skin.hasBanner)
         chipsView = FlowLayout(this)
         titles.addView(titleView)
         titles.addView(subtitleView)
-        // Tableau de bord : les voyants occupent toute la largeur, sous l'en-tête.
-        if (!Skin.gauges) titles.addView(chipsView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+        // Tableau de bord : les voyants occupent toute la largeur, sous l'en-tête ; bande dessinée : sous le bandeau.
+        if (!Skin.chipsBelow) titles.addView(chipsView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         header.addView(titles, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
 
         val clockBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
-        clockView = ClockText(this).apply { textSize = 30f; setTextColor(Skin.ink); typeface = Skin.light }
-        dateView = label(14f, Skin.fg(0xB3)).apply { gravity = Gravity.END }
+        clockView = ClockText(this).apply { textSize = if (Skin.titleFace != null) 40f else 30f; setTextColor(Skin.bannerInk); typeface = Skin.light; letterSpacing = if (Skin.titleFace != null) 0.06f else 0f }
+        dateView = label(14f, Skin.headerFg(0xB3), Skin.hasBanner).apply { gravity = Gravity.END }
         // Heure, avec la batterie de la tablette à sa gauche (selon les réglages)
         batteryView = BatteryView(this)
         val heureRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL or Gravity.END }
@@ -177,9 +181,10 @@ class MainActivity : Activity(), HaClient.Listener {
             setPadding(dp(8), dp(4), dp(10), dp(4))
             addView(ImageView(context).apply {
                 setImageResource(R.drawable.ic_timer)
-                imageTintList = android.content.res.ColorStateList.valueOf(Skin.fg(0xE6))
+                imageTintList = android.content.res.ColorStateList.valueOf(Skin.headerTint(false))
             }, LinearLayout.LayoutParams(dp(28), dp(28)))
-            timerText = label(17f, Skin.ink, true).apply { setPadding(dp(6), 0, 0, 0); visibility = View.GONE }
+            timerText = label(17f, Skin.bannerInk, true).apply { setPadding(dp(6), 0, 0, 0); visibility = View.GONE }
+            Skin.headerButton(context, false)?.let { background = it }
             addView(timerText)
             isClickable = true
             setOnClickListener { openTimers() }
@@ -216,13 +221,13 @@ class MainActivity : Activity(), HaClient.Listener {
 
         val menu = ImageView(this).apply {
             setImageResource(R.drawable.ic_more)
-            imageTintList = android.content.res.ColorStateList.valueOf(Skin.fg(0xB3))
+            imageTintList = android.content.res.ColorStateList.valueOf(Skin.headerFg(0xB3))
             setPadding(dp(10), dp(10), dp(10), dp(10))
             setOnClickListener { openSettings() }
         }
         header.addView(menu, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(12) })
         col.addView(header)
-        if (Skin.gauges) col.addView(chipsView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        if (Skin.chipsBelow) col.addView(chipsView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(if (Skin.hasBanner) 14 else 8) })
 
         statusView = label(14f, Skin.ink).apply {
             setPadding(dp(14), dp(6), dp(14), dp(6))
@@ -239,7 +244,7 @@ class MainActivity : Activity(), HaClient.Listener {
             // Rail des pièces : toujours là, à gauche. L'accueil, dix pièces par page, puis une flèche vers la page suivante.
             val rail = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; weightSum = (RAIL_PAGE + 2).toFloat()
-                setPadding(dp(8), dp(14), dp(8), dp(10)); setBackgroundColor(Skin.fg(0x0D))
+                setPadding(dp(8), dp(14), dp(8), dp(10)); setBackgroundColor(Skin.railBg)
             }
             railBox = rail
             val outer = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -289,19 +294,21 @@ class MainActivity : Activity(), HaClient.Listener {
         fun item(icon: Int, name: String, selected: Boolean, go: () -> Unit): View = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
             setPadding(dp(2), 0, dp(2), 0)
-            if (selected) background = roundRect(Skin.soft, dpf(14))
+            // Bande dessinée : chaque pièce est un onglet cerné d'encre, celle qui est affichée en or.
+            val tab = Skin.railTab(this@MainActivity, selected)
+            if (tab != null) background = tab else if (selected) background = roundRect(Skin.soft, dpf(14))
             addView(ImageView(context).apply {
                 setImageResource(icon)
-                imageTintList = android.content.res.ColorStateList.valueOf(if (selected) Skin.accent else Skin.fg(0xA6))
+                imageTintList = android.content.res.ColorStateList.valueOf(Skin.railIcon(selected))
             }, LinearLayout.LayoutParams(dp(24), dp(24)))
-            if (name.isNotEmpty()) addView(label(11f, if (selected) Skin.ink else Skin.fg(0xB3), selected, name).apply {
+            if (name.isNotEmpty()) addView(label(11f, Skin.railInk(selected), selected || tab != null, name).apply {
                 gravity = Gravity.CENTER; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 0.9f); includeFontPadding = false
                 setPadding(0, dp(2), 0, 0)
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             isClickable = true
             setOnClickListener { go() }
         }
-        val lp = { LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { bottomMargin = dp(2) } }
+        val lp = { LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { bottomMargin = dp(Skin.railGap) } }
         box.addView(item(R.drawable.ic_home, tr("Accueil"), roomIndex == HOME) { goHome() }.apply { contentDescription = tr("Accueil") }, lp())
         if (!cfg.isConfigured) return
         val pages = Rail.pages(cfg.rooms.size)
@@ -424,6 +431,7 @@ class MainActivity : Activity(), HaClient.Listener {
     @Deprecated("Kiosque : le bouton retour ramène à l'accueil")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
+        if (timerPanel?.showing == true) { timerPanel?.hide(); return }
         if (todoPanel?.showing == true) { todoPanel?.hide(); return }
         if (musicPanel?.showing == true) { musicPanel?.hide(); return }
         if (morningPanel?.showing == true) { morningPanel?.hide(); return }
@@ -667,6 +675,8 @@ class MainActivity : Activity(), HaClient.Listener {
 
     override fun onHaEntities(ids: Set<String>) {
         chipDetailRefresh?.invoke()
+        // Une caméra qui perd le lien, une pile qui baisse, un nouvel événement : la vignette le dit tout de suite.
+        for ((id, v) in cameraTiles.all()) if (id in ids || CameraResolver.cached(id)?.health?.any { it in ids } == true) v.invalidate()
         checkTrackers(ids)
         checkShortcutsRun(ids)
         // Capteur de présence : quelqu'un approche, l'écran sort de veille (le premier état reçu ne compte pas).
@@ -867,7 +877,11 @@ class MainActivity : Activity(), HaClient.Listener {
         val next = KitchenTimers.list.minByOrNull { it.remaining() }
         timerText.visibility = if (next == null) View.GONE else View.VISIBLE
         timerText.text = next?.let { KitchenTimers.format(it.remaining()) + if (KitchenTimers.list.size > 1) "  +${KitchenTimers.list.size - 1}" else "" } ?: ""
-        timerButton.background = if (next == null) null else roundRect(0x33FFB300, dpf(18))
+        timerButton.background = Skin.headerButton(this@MainActivity, next != null) ?: if (next == null) null else roundRect(0x33FFB300, dpf(18))
+        if (Skin.hasBanner) {
+            timerText.setTextColor(Skin.headerTint(next != null))
+            (timerButton.getChildAt(0) as? ImageView)?.imageTintList = android.content.res.ColorStateList.valueOf(Skin.headerTint(next != null))
+        }
         if (roomIndex == HOME) updateHomePreviews()
     }
 

@@ -109,7 +109,7 @@ class App : Application() {
     val updaterOrNull get() = if (::updater.isInitialized) updater else null
 
     /** Notifications non lues (centre de notifications), conservées entre les redémarrages. */
-    val notices by lazy { NoticeStore(this).also { it.listeners.add { if (::mqtt.isInitialized) mqtt.publishNotices() } } }
+    val notices by lazy { NoticeStore(this).also { it.demo = config.demo; it.listeners.add { if (::mqtt.isInitialized) mqtt.publishNotices() } } }
     /** Affichage d'une nouvelle notification (tableau de bord) ; null quand il n'est pas à l'écran. */
     var onNotice: ((StoredNotice) -> Unit)? = null
     /** Appelé quand HA efface une notification (étiquette) : ferme l'encadré s'il l'affiche. */
@@ -244,11 +244,20 @@ class App : Application() {
     /** Active ou quitte la maison de démonstration (la vraie configuration est conservée). */
     fun setDemo(on: Boolean) {
         if (config.demo == on) return
-        config.demo = on
+        markDemo(on)
         catalog = null
         ha.setEntities(config.allEntityIds())
         if (on) ha.configureDemo() else ha.configure(config.url, config.token)
         notifyConfigChanged()
+    }
+
+    /**
+     * Le drapeau de la démo, et le centre de notifications qui le suit (exemples ou vraies notifications). Sans toucher à la
+     * connexion : enregistrer une vraie connexion quitte la démo par ici, puis se connecte lui-même.
+     */
+    fun markDemo(on: Boolean) {
+        config.demo = on
+        notices.demo = on
     }
 
     fun updateWebServer() {
@@ -260,7 +269,7 @@ class App : Application() {
         val wasEnglish = I18n.english
         I18n.apply(config.language)
         if (wasEnglish != I18n.english && ::mqtt.isInitialized) mqtt.restart()
-        if (wasEnglish != I18n.english && config.demo) { config.resetDemo(); catalog = null; ha.configureDemo() }
+        if (wasEnglish != I18n.english && config.demo) { config.resetDemo(); catalog = null; ha.configureDemo(); notices.loadDemo() }
         for (l in configListeners.toList()) l()
         refreshImmichWallpaper()
         if (::alerts.isInitialized) alerts.rescan()

@@ -200,10 +200,27 @@ class LiveActivity : Activity() {
      *  - si l'appareil publie des flux RTSP (ex. Eufy) : ceux-ci d'abord (plus directs), puis HLS de HA ;
      *  - sinon : HLS de HA (cas standard, toutes marques).
      */
+    /** La caméra est hors ligne (« Caméra hors ligne · pile 2 % ») : dit tout de suite, au lieu de « Chargement… ». */
+    private var offline: String? = null
+
+    private fun checkOffline(i: CameraInfo) {
+        val s = app.ha.states
+        if (!CameraHealth.offline(s[entityId], i.links.map { s[it] })) return
+        offline = listOfNotNull(tr("Caméra hors ligne"), CameraHealth.pile(CameraHealth.battery(i.batteries.map { s[it] }), app.config.batteryLow)).joinToString(" · ")
+        say("")
+    }
+
+    /** Où en est le direct ; une caméra hors ligne le reste dit, et on essaie quand même (son lien peut se tromper). */
+    private fun say(text: String) {
+        status.text = offline ?: text
+        status.visibility = View.VISIBLE
+    }
+
     private fun startStreams() {
         CameraResolver.resolve(app, entityId) { i ->
             if (isFinishing) return@resolve
             info = i
+            checkOffline(i)
             if (i.hasPtz) showPtzHint()
             val sw = i.streamSwitch
             if (sw != null) { enableStream(i, sw); return@resolve }
@@ -225,8 +242,7 @@ class LiveActivity : Activity() {
      * RTSP de la caméra, puis on attend que l'adresse du flux soit publiée (jusqu'à ~30 s).
      */
     private fun enableStream(i: CameraInfo, sw: String) {
-        status.text = tr("Démarrage du flux de la caméra…")
-        status.visibility = View.VISIBLE
+        say(tr("Démarrage du flux de la caméra…"))
         app.snapshots.getState(sw) { st ->
             if (isFinishing) return@getState
             // Interrupteur éteint : les adresses publiées sont périmées, on attend les nouvelles.
@@ -274,8 +290,7 @@ class LiveActivity : Activity() {
         // La caméra dit elle-même si Home Assistant peut la diffuser (fonction STREAM, bit 2) : sinon, la demande ne ferait qu'une erreur.
         val features = app.ha.states[entityId]?.attrs?.int("supported_features")
         if (features != null && features and 2 == 0) { fallbackRtsp(tr("Home Assistant ne fournit pas de flux pour cette caméra.")); return }
-        status.text = tr("Demande du flux à Home Assistant…")
-        status.visibility = View.VISIBLE
+        say(tr("Demande du flux à Home Assistant…"))
         // HA peut retenir la playlist très longtemps : on abandonne après 25 s.
         handler.postDelayed(hlsTimeout, 25_000)
         val msg = JSONObject().put("type", "camera/stream").put("entity_id", entityId).put("format", "hls")
@@ -315,7 +330,8 @@ class LiveActivity : Activity() {
 
     private fun showFailure(reason: String) {
         if (alertPill != null) { handler.removeCallbacks(startAlertCountdown); startAlertCountdown.run() }
-        status.text = if (rtspTried == 0)
+        status.text = if (offline != null) offline + ". " + tr("Le direct reviendra quand elle répondra de nouveau.")
+        else if (rtspTried == 0)
             "$reason " + tr("Live indisponible : activez le flux RTSP ou « stream » de la caméra dans son intégration.")
         else
             tr("Live indisponible : la caméra n'a fourni aucun flux lisible") +
@@ -337,7 +353,7 @@ class LiveActivity : Activity() {
     private fun playRtsp(url: String) {
         retries = 0
         rtspTried++
-        status.text = tr("Connexion directe à la caméra…")
+        say(tr("Connexion directe à la caméra…"))
         play(RtspMediaSource.Factory().setForceUseRtpTcp(true).setTimeoutMs(15_000)
             .createMediaSource(MediaItem.fromUri(url)))
     }
@@ -359,7 +375,7 @@ class LiveActivity : Activity() {
             override fun onPlaybackStateChanged(state: Int) {
                 when (state) {
                     Player.STATE_READY -> status.visibility = View.GONE
-                    Player.STATE_BUFFERING -> { status.text = tr("Chargement…"); status.visibility = View.VISIBLE }
+                    Player.STATE_BUFFERING -> say(tr("Chargement…"))
                 }
             }
 
@@ -392,7 +408,7 @@ class LiveActivity : Activity() {
                 status.visibility = View.VISIBLE
                 still.visibility = View.VISIBLE
                 if (retries++ < (if (streamFresh) 5 else 1)) {
-                    status.text = tr("Nouvelle tentative…")
+                    say(tr("Nouvelle tentative…"))
                     handler.postDelayed({ player?.let { it.prepare(); it.playWhenReady = true } }, if (streamFresh) 3000 else 2000)
                 } else fallbackRtsp(tr("Flux interrompu") + " (${error.errorCodeName}).")
             }

@@ -168,7 +168,7 @@ class WebServer(private val app: App) {
                 if (t.isNotEmpty()) cfg.token = t
                 if (u.isNotEmpty()) cfg.url = u
                 app.catalog = null
-                if (cfg.demo) cfg.demo = false // se connecter pour de vrai quitte la démo
+                if (cfg.demo) app.markDemo(false) // se connecter pour de vrai quitte la démo (et ses notifications d'exemple)
                 if (cfg.isConfigured || app.ha.demo) app.ha.configure(cfg.url, cfg.token)
                 app.ha.setEntities(cfg.allEntityIds())
                 app.notifyConfigChanged()

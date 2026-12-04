@@ -67,6 +67,9 @@ object FamilyNotes {
 
     private var demoNotes: List<Note>? = null
 
+    /** Les notes de la démo repartent des exemples, dans la langue du moment (en entrant dans la démo, ou en changeant de langue). */
+    fun resetDemo() { demoNotes = null }
+
     fun all(ctx: Context): List<Note> {
         val now = System.currentTimeMillis()
         if (App.instance.config.demo) return valid(demoNotes ?: demo(now).also { demoNotes = it }, now)
@@ -138,7 +141,17 @@ internal fun MainActivity.updateFamilyNotes() {
     box.removeAllViews()
     val notes = FamilyNotes.all(this)
     val now = System.currentTimeMillis()
-    fun plus(wide: Boolean) = label(if (wide) 15f else 26f, Skin.fg(0xB3), text = if (wide) "＋  " + tr("Message pour la famille") else "＋").apply {
+    // Bande dessinée : on écrit avec l'étoile dorée « Écrire ! », comme dans Harfang.
+    val star = Skin.burst(this)
+    fun plus(wide: Boolean) = if (star != null) label(21f, Skin.captionInk, text = tr("Écrire !")).apply {
+        Skin.titleFace?.let { typeface = it }
+        isAllCaps = Skin.titleCaps; letterSpacing = 0.06f; gravity = Gravity.CENTER
+        background = Skin.burst(this@updateFamilyNotes); rotation = -4f
+        setPadding(dp(30), dp(18), dp(30), dp(20))
+        isClickable = true
+        contentDescription = tr("Écrire un message")
+        setOnClickListener { composeFamilyNote() }
+    } else label(if (wide) 15f else 26f, Skin.fg(0xB3), text = if (wide) "＋  " + tr("Message pour la famille") else "＋").apply {
         gravity = Gravity.CENTER
         background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dpf(16); setColor(Color.TRANSPARENT); setStroke(dp(1), Skin.fg(0x55), dpf(6), dpf(5)) }
         if (wide) setPadding(dp(16), dp(9), dp(18), dp(9))
@@ -153,19 +166,35 @@ internal fun MainActivity.updateFamilyNotes() {
     notes.chunked(3).forEachIndexed { r, chunk ->
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         chunk.forEachIndexed { i, n ->
+            val onCard = Skin.notesOnCards
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = if (Skin.gauges) Skin.card(this@updateFamilyNotes, dpf(16)) else roundRect(NOTE_PAPER, dpf(16))
+                background = if (onCard) Skin.card(this@updateFamilyNotes, dpf(16)) else roundRect(NOTE_PAPER, dpf(16))
                 setPadding(dp(18), dp(12), dp(18), dp(12))
                 isClickable = true
                 setOnClickListener { showFamilyNote(n) }
             }
-            card.addView(label(18f, if (Skin.gauges) Skin.accent else NOTE_INK, true, n.text).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
-            card.addView(label(13.5f, if (Skin.gauges) Skin.mute else NOTE_MUTE, text = listOf(n.author, FamilyNotes.whenText(n.at, now)).filter { it.isNotEmpty() }.joinToString("  ·  ")).apply { setPadding(0, dp(3), 0, 0) })
+            // Bande dessinée : un cartouche « Message », le texte, puis l'auteur sur une étiquette dorée.
+            if (Skin.caption(this) != null) card.addView(cardTitle(tr("Message")))
+            card.addView(label(18f, if (Skin.gauges) Skin.accent else if (onCard) Skin.ink else NOTE_INK, true, n.text).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+            val whenText = FamilyNotes.whenText(n.at, now)
+            if (Skin.tag(this) != null && n.author.isNotEmpty()) card.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, 0)
+                addView(tagLabel(n.author, Skin.mute))
+                if (whenText.isNotEmpty()) addView(label(13f, Skin.mute, text = whenText).apply { setPadding(dp(10), 0, 0, 0) })
+                // Un message de moins de trois heures porte l'étoile « Nouveau ! ».
+                if (now - n.at < 3 * 3_600_000L) Skin.burst(this@updateFamilyNotes)?.let { b ->
+                    addView(label(13f, Skin.captionInk, text = tr("Nouveau !")).apply {
+                        Skin.titleFace?.let { typeface = it }; isAllCaps = Skin.titleCaps; letterSpacing = 0.06f
+                        background = b; rotation = -4f; setPadding(dp(20), dp(9), dp(20), dp(10))
+                    }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(10) })
+                }
+            })
+            else card.addView(label(13.5f, if (onCard) Skin.mute else NOTE_MUTE, text = listOf(n.author, whenText).filter { it.isNotEmpty() }.joinToString("  ·  ")).apply { setPadding(0, dp(3), 0, 0) })
             // Hauteur selon le contenu : MATCH_PARENT ferait s'effondrer la rangée (voir les aperçus de l'accueil).
             row.addView(card, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (i > 0) marginStart = dp(12) })
         }
-        if (r == 0) row.addView(plus(false), LinearLayout.LayoutParams(dp(56), MATCH_PARENT).apply { marginStart = dp(12) })
+        if (r == 0) row.addView(plus(false), LinearLayout.LayoutParams(if (star != null) WRAP_CONTENT else dp(56), if (star != null) WRAP_CONTENT else MATCH_PARENT).apply { marginStart = dp(12); gravity = Gravity.CENTER_VERTICAL })
         box.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(if (r > 0) 10 else if (priorityHome) 0 else 4) })
     }
     if (!priorityHome) box.addView(View(this), LinearLayout.LayoutParams(1, dp(12)))

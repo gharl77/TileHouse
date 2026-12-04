@@ -66,6 +66,35 @@ class SkinTest {
         }
     }
 
+    private fun hue(c: Int): Float? {
+        val r = ((c shr 16) and 0xFF) / 255f; val g = ((c shr 8) and 0xFF) / 255f; val b = (c and 0xFF) / 255f
+        val mx = max(r, max(g, b)); val mn = min(r, min(g, b)); val d = mx - mn
+        if (mx == 0f || d / mx < 0.25f) return null // presque gris : pas de teinte à garder
+        val h = when (mx) { r -> ((g - b) / d) % 6f; g -> (b - r) / d + 2f; else -> (r - g) / d + 4f } * 60f
+        return (h + 360f) % 360f
+    }
+
+    /**
+     * La bande dessinée garde les thèmes (automne, hiver, Noël, Saint-Valentin…) : la gouttière prend leur teinte, reste
+     * assez sombre pour le texte, et leurs motifs restent visibles, avec la trame de points par-dessus le dégradé.
+     */
+    @Test fun comicBookKeepsTheThemes() {
+        Skin.use("bd")
+        assertTrue("motifs du thème trop pâles", Skin.decorAlpha >= 40); assertTrue("trame de points absente", Skin.dots != 0)
+        for (t in Themes.all) {
+            val bg = Skin.bgColors(t.colors)
+            assertEquals(t.colors.size, bg.size)
+            for ((i, c) in t.colors.withIndex()) {
+                assertTrue("${t.key} : texte illisible sur la gouttière", contrast(Skin.ink, bg[i]) >= 7.0)
+                val before = hue(c) ?: continue; val after = hue(bg[i]) ?: continue
+                val diff = minOf(kotlin.math.abs(before - after), 360f - kotlin.math.abs(before - after))
+                assertTrue("${t.key} : la teinte du thème se perd (${before.toInt()}° → ${after.toInt()}°)", diff <= 35f)
+            }
+        }
+        // Les autres skins n'ont ni bandeau, ni trame, ni cartouches.
+        for (k in Skin.keys - "bd") { Skin.use(k); assertTrue(k, !Skin.hasBanner && Skin.dots == 0 && Skin.titleFace == null) }
+    }
+
     @Test fun mixBlendsChannels() {
         assertEquals(0xFF000000.toInt(), Skin.mix(0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0f))
         assertEquals(0xFFFFFFFF.toInt(), Skin.mix(0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 1f))

@@ -554,7 +554,11 @@ internal fun MainActivity.updatePriorityHeader(chips: List<Present.Chip>, make: 
             if (facts.isNotEmpty()) addView(label(14f, Skin.fg(0xB3), text = facts.joinToString("  ·  ")).apply { setPadding(dp(14), 0, 0, 0); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
     } else {
-        box.addView(label(12.5f, Skin.mute, true, tr("À voir maintenant").uppercase(I18n.locale)).apply { letterSpacing = 0.08f; setPadding(dp(4), dp(4), 0, dp(8)) })
+        box.addView(label(12.5f, Skin.mute, true, tr("À voir maintenant").uppercase(I18n.locale)).apply {
+            letterSpacing = 0.08f; setPadding(dp(4), dp(4), 0, dp(8))
+            // Bande dessinée : le lettrage doré des titres de section.
+            Skin.titleFace?.let { typeface = it; textSize = 19f * Skin.textScale; letterSpacing = 0.06f; if (Skin.sectionColor != 0) setTextColor(Skin.sectionColor) }
+        })
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val shown = attention.take(HomeFlow.MAX_ATTENTION)
         val roomOf = HashMap<String, Room>()
@@ -583,16 +587,20 @@ internal fun MainActivity.updatePriorityHeader(chips: List<Present.Chip>, make: 
             val fix = when (HomeFlow.cardAction(c.kind, flipped)) { "lock" -> night.locks; "off" -> night.lights; else -> emptyList() }
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(84)
-                background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dpf(18); setColor((tint and 0x00FFFFFF) or 0x24000000); setStroke(dp(1.5f), tint) }
+                // Bande dessinée : une case or (ou rouge clair pour une alerte) cernée d'encre, comme les pastilles.
+                background = if (Skin.hasBanner) Skin.chip(this@updatePriorityHeader, if (red) 2 else 1).first
+                    else android.graphics.drawable.GradientDrawable().apply { cornerRadius = dpf(18); setColor((tint and 0x00FFFFFF) or 0x24000000); setStroke(dp(1.5f), tint) }
                 setPadding(dp(16), dp(12), dp(if (fix.isEmpty()) 16 else 12), dp(12)); isClickable = true
                 addView(LinearLayout(this@updatePriorityHeader).apply {
                     orientation = LinearLayout.VERTICAL
-                    addView(label(17f, Skin.ink, true, heading).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
-                    if (detail.isNotEmpty()) addView(label(14f, Skin.mix(tint, Skin.ink, 0.6f), text = detail).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, dp(2), 0, 0) })
-                    if (hint.isNotEmpty()) addView(label(13f, Skin.mute, text = hint).apply { setPadding(0, dp(2), 0, 0) })
+                    val onCard = if (Skin.hasBanner) Skin.chip(this@updatePriorityHeader, 1).second else 0
+                    addView(label(17f, if (onCard != 0) onCard else Skin.ink, true, heading).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                    if (detail.isNotEmpty()) addView(label(14f, if (onCard != 0) (onCard and 0x00FFFFFF) or 0xD9000000.toInt() else Skin.mix(tint, Skin.ink, 0.6f), text = detail).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, dp(2), 0, 0) })
+                    if (hint.isNotEmpty()) addView(label(13f, if (onCard != 0) (onCard and 0x00FFFFFF) or 0xA6000000.toInt() else Skin.mute, text = hint).apply { setPadding(0, dp(2), 0, 0) })
                 }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                if (fix.isNotEmpty()) addView(label(15f, Color.BLACK, true, tr(if (c.kind == "lock") "Verrouiller" else if (fix.size > 1) "Tout éteindre" else "Éteindre")).apply {
-                    gravity = Gravity.CENTER; background = roundRect(tint, dpf(20)); setPadding(dp(16), dp(10), dp(16), dp(10)); isClickable = true
+                if (fix.isNotEmpty()) addView(label(15f, if (Skin.hasBanner) Skin.badge(this@updatePriorityHeader).second else Color.BLACK, true, tr(if (c.kind == "lock") "Verrouiller" else if (fix.size > 1) "Tout éteindre" else "Éteindre")).apply {
+                    // Bande dessinée : sur une case or, le bouton est à l'encre, lettré d'or.
+                    gravity = Gravity.CENTER; background = if (Skin.hasBanner) Skin.badge(this@updatePriorityHeader).first else roundRect(tint, dpf(20)); setPadding(dp(16), dp(10), dp(16), dp(10)); isClickable = true
                     setOnClickListener {
                         if (haOffline()) return@setOnClickListener
                         // La liste du moment où l'on touche : une lampe a pu s'allumer depuis le dessin de la carte.
@@ -697,7 +705,7 @@ private fun MainActivity.homeCard(title: String, onTap: (() -> Unit)? = null): L
         background = Skin.card(this@homeCard, dpf(22)); setPadding(dp(22), dp(16), dp(22), dp(18))
         if (onTap != null) { isClickable = true; setOnClickListener { onTap() } }
     }
-    card.addView(label(12.5f, Skin.mute, true, title.uppercase(I18n.locale)).apply { letterSpacing = 0.08f })
+    card.addView(cardTitle(title) { textSize = 12.5f * Skin.textScale; setTextColor(Skin.mute); text = title.uppercase(I18n.locale); letterSpacing = 0.08f })
     content.addView(card, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
     return card
 }
@@ -893,7 +901,7 @@ private fun infoTint(c: Present.Chip): Int = c.color ?: c.iconTint ?: when (c.ki
  */
 private fun MainActivity.infoPill(c: Present.Chip, onTap: () -> Unit): View = LinearLayout(this).apply {
     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-    background = roundRect(Skin.fg(0x14), dpf(20)); isClickable = true
+    background = if (Skin.hasBanner) Skin.chip(this@infoPill, 0).first else roundRect(Skin.fg(0x14), dpf(20)); isClickable = true
     val tint = infoTint(c)
     val icon = if (c.icon != 0) getDrawable(c.icon)?.mutate() else null
     setPadding(dp(if (icon != null) 6 else 14), dp(6), dp(15), dp(6))

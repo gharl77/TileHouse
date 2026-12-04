@@ -57,7 +57,8 @@ class ControlDialog(private val act: Activity, private val id: String, title: St
             // Thermostat, store et rideau : toujours une carte, comme un appareil qu'on tient devant soi.
             if (Skin.dialogOnSheet || domain == "climate" || domain == "cover") { background = Skin.panelBg(act, act.dpf(26)); setPadding(act.dp(44), act.dp(30), act.dp(44), act.dp(34)) }
         }
-        box.addView(act.label(26f, Skin.ink, true, title).apply { gravity = Gravity.CENTER })
+        // Bande dessinée : le nom de l'appareil dans un cartouche.
+        box.addView(act.cardTitle(title) { textSize = 26f * Skin.textScale; gravity = Gravity.CENTER })
         statusView = act.label(16f, Skin.fg(0xCC)).apply { gravity = Gravity.CENTER; setPadding(0, act.dp(4), 0, 0) }
         box.addView(statusView)
 

@@ -32,6 +32,8 @@ class TileLook(
     /** Interrupteur à bascule dessiné à la place de l'icône, pour les appareils qui s'allument et s'éteignent. */
     val toggle: Boolean = false,
     val dot: Int = 0,              // point à droite quand l'appareil est allumé (0 = aucun)
+    val shadow: Int = 0,           // ombre franche décalée en bas à droite, façon bande dessinée (0 = aucune)
+    val shadowDp: Float = 0f,
 )
 
 /** Définition d'une skin. Les valeurs par défaut sont celles du style HomeKit. */
@@ -125,6 +127,44 @@ open class SkinDef(val key: String, private val frName: String) {
     open fun bgColors(colors: IntArray) = colors
     /** Transparence des motifs du thème sur le fond. */
     open val decorAlpha = 46
+    /** Trame de points sur le fond, couleur des points (0 = aucune). */
+    open val dots = 0
+
+    // ---- habillage (bande dessinée) : les autres skins n'en dessinent pas
+    /** Police du texte ordinaire (null : celle du système). */
+    open val regular: Typeface? get() = null
+    /** Police des grands titres : titre de l'écran, titres de section, cartouches (null : [bold]). */
+    open val titleFace: Typeface? get() = null
+    /** Grands titres en capitales (lettrage de bande dessinée). */
+    open val titleCaps = false
+    /** Couleur des titres de section (0 : l'encre, un peu atténuée). */
+    open val sectionColor = 0
+    /** Bandeau derrière l'en-tête (null : aucun), et l'encre qui s'y lit. */
+    open fun banner(ctx: Context): Drawable? = null
+    open val hasBanner = false
+    open val bannerInk get() = ink
+    /** Fond d'un bouton rond de l'en-tête ([active] : musique en cours, match en direct, minuterie) ; null : comme avant. */
+    open fun headerButton(ctx: Context, active: Boolean): Drawable? = null
+    open fun headerTint(active: Boolean) = if (active) accent else (bannerInk and 0x00FFFFFF) or (inkAlpha(0xE6) shl 24)
+    /** Petit compteur (listes, lecture en cours) : fond et texte. */
+    open fun badge(ctx: Context): Pair<Drawable, Int> = roundRect(accent, ctx.dpf(10)) to onPrimary
+    /** Cartouche des titres de cartes (null : titre simple), et son encre. */
+    open fun caption(ctx: Context): Drawable? = null
+    open val captionInk get() = ink
+    /** Étiquette (auteur d'un message) : fond et texte ; null : texte simple. */
+    open fun tag(ctx: Context): Pair<Drawable, Int>? = null
+    /** Onglet du rail des pièces (null : la pièce affichée est surlignée, comme avant), ses couleurs et l'écart entre onglets. */
+    open fun railTab(ctx: Context, selected: Boolean): Drawable? = null
+    open fun railInk(selected: Boolean) = if (selected) ink else (ink and 0x00FFFFFF) or (inkAlpha(0xB3) shl 24)
+    open fun railIcon(selected: Boolean) = if (selected) accent else (ink and 0x00FFFFFF) or (inkAlpha(0xA6) shl 24)
+    open val railBg get() = (ink and 0x00FFFFFF) or (inkAlpha(0x0D) shl 24)
+    open val railGap = 2
+    /** Étoile (bouton « Écrire ! », « Nouveau ! ») ; null : aucune. */
+    open fun burst(ctx: Context): Drawable? = null
+    /** Contour d'encre du grand curseur (0 : aucun). */
+    open val sliderInk = 0
+    /** Messages de la famille sur des cartes de la skin, plutôt que sur du papier jaune. */
+    open val notesOnCards get() = gauges
 }
 
 // ------------------------------------------------------------ les skins
@@ -349,6 +389,65 @@ class CutDrawable(private val fill: Int, private val stroke: Int, private val st
     override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
 }
 
+/**
+ * Case de bande dessinée : fond, contour d'encre et ombre franche décalée en bas à droite. L'ombre est dessinée dans les
+ * limites de la vue : la case est plus petite de [shadowPx] à droite et en bas.
+ */
+class InkDrawable(private val fill: Int, private val ink: Int, private val strokePx: Float, private val radiusPx: Float, private val shadowPx: Float = 0f) : Drawable() {
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val r = android.graphics.RectF()
+    override fun draw(c: android.graphics.Canvas) {
+        val b = bounds
+        if (shadowPx > 0f) {
+            paint.style = android.graphics.Paint.Style.FILL; paint.color = ink
+            r.set(b.left + shadowPx, b.top + shadowPx, b.right.toFloat(), b.bottom.toFloat()); c.drawRoundRect(r, radiusPx, radiusPx, paint)
+        }
+        val h = strokePx / 2f
+        r.set(b.left + h, b.top + h, b.right - shadowPx - h, b.bottom - shadowPx - h)
+        if (fill != 0) { paint.style = android.graphics.Paint.Style.FILL; paint.color = fill; c.drawRoundRect(r, radiusPx, radiusPx, paint) }
+        if (strokePx > 0f) { paint.style = android.graphics.Paint.Style.STROKE; paint.strokeWidth = strokePx; paint.color = ink; c.drawRoundRect(r, radiusPx, radiusPx, paint) }
+    }
+    override fun setAlpha(alpha: Int) {}
+    override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+}
+
+/** Étoile de bande dessinée (« Écrire ! », « Nouveau ! »), étirée à la taille de la vue. */
+class BurstDrawable(private val fill: Int, private val ink: Int, private val strokePx: Float) : Drawable() {
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { strokeJoin = android.graphics.Paint.Join.ROUND }
+    private val path = android.graphics.Path()
+    override fun draw(c: android.graphics.Canvas) {
+        val b = bounds; val m = strokePx
+        val w = b.width() - 2 * m; val h = b.height() - 2 * m
+        path.rewind()
+        for (i in POINTS.indices step 2) {
+            val x = b.left + m + POINTS[i] / 60f * w; val y = b.top + m + POINTS[i + 1] / 60f * h
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        paint.style = android.graphics.Paint.Style.FILL; paint.color = fill; c.drawPath(path, paint)
+        paint.style = android.graphics.Paint.Style.STROKE; paint.strokeWidth = strokePx; paint.color = ink; c.drawPath(path, paint)
+    }
+    override fun setAlpha(alpha: Int) {}
+    override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+    private companion object {
+        /** Les pointes de l'étoile, dans un carré de 60 (la même que celle de Harfang). */
+        val POINTS = floatArrayOf(58f, 36f, 48f, 40f, 50f, 51f, 39f, 49f, 33f, 59f, 26f, 51f, 16f, 55f, 15f, 44f, 4f, 42f, 9f, 32f,
+            2f, 24f, 12f, 20f, 10f, 9f, 21f, 11f, 27f, 1f, 34f, 9f, 44f, 5f, 45f, 16f, 56f, 18f, 51f, 28f)
+    }
+}
+
+/** Trame de points d'une page de bande dessinée : un point de [color] tous les [stepPx] pixels. */
+fun dotsPaint(color: Int, stepPx: Float, radiusPx: Float): android.graphics.Paint {
+    val n = maxOf(2, Math.round(stepPx))
+    val tile = android.graphics.Bitmap.createBitmap(n, n, android.graphics.Bitmap.Config.ARGB_8888)
+    android.graphics.Canvas(tile).drawCircle(n / 2f, n / 2f, radiusPx, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { this.color = color })
+    return android.graphics.Paint().apply { shader = android.graphics.BitmapShader(tile, android.graphics.Shader.TileMode.REPEAT, android.graphics.Shader.TileMode.REPEAT) }
+}
+
 /** Poste de pilotage : fond très sombre, surfaces à coins coupés, ambre pour ce qui est allumé, cyan pour le reste, chiffres à chasse fixe. */
 private object CockpitSkin : SkinDef("cockpit", "Cockpit") {
     private const val AMBER = 0xFFFFB020.toInt()
@@ -401,11 +500,105 @@ private object CockpitSkin : SkinDef("cockpit", "Cockpit") {
     override val photoVeil = 0xCC000000.toInt()
 }
 
+/**
+ * Bande dessinée, à la manière du style nocturne de Harfang : cases bleu nuit cernées d'encre avec une ombre franche,
+ * bandeau doré, onglets, cartouches crème, étoiles, lettrage de BD (Bangers pour les titres, Comic Neue pour le texte)
+ * et trame de points sur la gouttière. Le thème garde son fond, ses motifs et sa salutation : la gouttière garde son
+ * dégradé, à peine teinté de bleu nuit.
+ */
+private object ComicSkin : SkinDef("bd", "Bande dessinée") {
+    private const val INK = 0xFF0B0D14.toInt()
+    private const val POP = 0xFFEDB84A.toInt()
+    private const val POP_INK = 0xFF16181D.toInt()
+    private const val GUT = 0xFF131A33.toInt()
+    private const val SURF = 0xFF28325A.toInt()
+    private const val SURF2 = 0xFF222B4F.toInt()
+    private const val TEXT = 0xFFF1F3FA.toInt()
+    private const val MUTED = 0xFFBCC4DC.toInt()
+    private const val CREAM = 0xFFFFF3C4.toInt()
+    private const val EDGE = 0xFF8F9BC6.toInt()
+    private const val DANGER = 0xFFFF9A90.toInt()
+
+    /** Polices embarquées (licence SIL OFL) ; celles du système si elles manquent. */
+    private fun font(res: Int): Typeface? = try { App.instance.resources.getFont(res) } catch (_: Throwable) { null }
+    private val bangers by lazy { font(R.font.bangers) }
+    private val comic by lazy { font(R.font.comic_neue) }
+    private val comicBold by lazy { font(R.font.comic_neue_bold) }
+    private fun ink(ctx: Context, fill: Int, radiusDp: Float, strokeDp: Float, shadowDp: Float = 0f) =
+        InkDrawable(fill, INK, ctx.dpf(strokeDp), ctx.dpf(radiusDp), ctx.dpf(shadowDp))
+
+    override val tileRadius = 8f
+    override val tileH = 78
+    override val tileGap = 14
+    override val mediaRadius = 4f
+    override val sliderRadius = 8f
+    override val ink = TEXT
+    override val mute = MUTED
+    override val lineAlpha = 0x26
+    override val soft get() = SURF2
+    override val accent get() = POP
+    override val panel get() = SURF
+    override val panelStroke get() = INK
+    override val primary get() = POP
+    override val onPrimary = POP_INK
+    override val sliderTrack get() = SURF2
+    override val sliderFill get() = POP
+    override val bold: Typeface get() = comicBold ?: super.bold
+    override val medium: Typeface get() = comicBold ?: super.medium
+    override val light: Typeface get() = bangers ?: super.light
+    override val clockFace: Typeface get() = bangers ?: super.clockFace
+    override val regular: Typeface? get() = comic
+    override val titleFace: Typeface? get() = bangers
+    override val titleCaps = true
+
+    override fun card(ctx: Context, radius: Float): Drawable = ink(ctx, SURF, 4f, 3f, 6f)
+    override fun panelBg(ctx: Context, radius: Float): Drawable = ink(ctx, SURF, 4f, 3f, 6f)
+    override fun softRect(ctx: Context, radius: Float): Drawable = ink(ctx, SURF2, 4f, 2f)
+    override fun chip(ctx: Context, level: Int): Pair<Drawable, Int> = when (level) {
+        2 -> ink(ctx, DANGER, 4f, 2.5f, 3f) to POP_INK
+        1 -> ink(ctx, POP, 4f, 2.5f, 3f) to POP_INK
+        else -> ink(ctx, SURF, 4f, 2.5f) to TEXT
+    }
+    override fun chipColored(ctx: Context, color: Int): Pair<Drawable, Int> = ink(ctx, a(color, 0xFF), 4f, 2.5f, 3f) to HomeExtras.textOn(color)
+    override fun pill(ctx: Context, selected: Boolean): Pair<Drawable, Int> =
+        if (selected) ink(ctx, POP, 9f, 2f, 2f) to POP_INK else ink(ctx, SURF, 9f, 2f) to TEXT
+    override fun tile(active: Boolean, accent: Int): TileLook =
+        if (active) TileLook(fill = POP, stroke = INK, strokeDp = 2.5f, shadow = INK, shadowDp = 4f, iconCircle = POP_INK, iconTint = POP, name = POP_INK, status = 0xFF3D3420.toInt())
+        else TileLook(fill = SURF2, stroke = INK, strokeDp = 2.5f, shadow = INK, shadowDp = 4f, iconCircle = a(EDGE, 0x33), iconTint = MUTED, name = TEXT, status = MUTED)
+
+    // La gouttière garde le dégradé du thème (automne, Noël, Saint-Valentin…), à peine teinté du bleu nuit de Harfang :
+    // ses couleurs, ses motifs et sa salutation restent ceux du thème.
+    override fun bgColors(colors: IntArray) = IntArray(colors.size) { Skin.mix(colors[it], GUT, 0.85f) }
+    override val decorAlpha = 58
+    override val dots = 0x12FFFFFF
+    override val photoVeil = 0xB3000000.toInt()
+
+    override fun banner(ctx: Context): Drawable = ink(ctx, POP, 4f, 3f, 5f)
+    override val hasBanner = true
+    override val bannerInk get() = POP_INK
+    override fun headerButton(ctx: Context, active: Boolean): Drawable = InkDrawable(if (active) POP_INK else CREAM, POP_INK, ctx.dpf(2.5f), ctx.dpf(40f))
+    override fun headerTint(active: Boolean) = if (active) POP else POP_INK
+    override fun badge(ctx: Context): Pair<Drawable, Int> = InkDrawable(POP_INK, POP_INK, ctx.dpf(2f), ctx.dpf(10f)) to POP
+    override fun caption(ctx: Context): Drawable = ink(ctx, CREAM, 0f, 2.5f)
+    override val captionInk get() = POP_INK
+    override fun tag(ctx: Context): Pair<Drawable, Int> = ink(ctx, POP, 0f, 2f) to POP_INK
+    override fun railTab(ctx: Context, selected: Boolean): Drawable = if (selected) ink(ctx, POP, 4f, 2.5f, 3f) else ink(ctx, SURF, 4f, 2.5f)
+    override fun railInk(selected: Boolean) = if (selected) POP_INK else TEXT
+    override fun railIcon(selected: Boolean) = if (selected) POP_INK else MUTED
+    override val railBg get() = 0
+    override val railGap = 6
+    override val sectionColor = POP
+    override fun burst(ctx: Context): Drawable = BurstDrawable(POP, INK, ctx.dpf(2.5f))
+    override val sliderInk = INK
+    override val dialogOnSheet = true
+    override val notesOnCards get() = true
+}
+
 // ------------------------------------------------------------ façade
 
 /** Skin en cours : ce que les écrans utilisent. */
 object Skin {
-    private val all: List<SkinDef> = listOf(HomeKitSkin, EpureSkin, PapierSkin, PastelSkin, NeonSkin, CockpitSkin, CompactSkin, ConfortSkin)
+    private val all: List<SkinDef> = listOf(HomeKitSkin, EpureSkin, PapierSkin, PastelSkin, NeonSkin, CockpitSkin, CompactSkin, ConfortSkin, ComicSkin)
     val keys = all.map { it.key }
     val names get() = all.map { it.name }
 
@@ -515,4 +708,32 @@ object Skin {
     }
     fun bgColors(colors: IntArray) = cur.bgColors(colors)
     val decorAlpha get() = cur.decorAlpha
+    val dots get() = cur.dots
+
+    // habillage (bande dessinée)
+    val regular get() = cur.regular
+    val titleFace get() = cur.titleFace
+    val titleCaps get() = cur.titleCaps
+    val sectionColor get() = cur.sectionColor
+    fun banner(ctx: Context) = cur.banner(ctx)
+    /** Encre de l'en-tête (sur le bandeau s'il y en a un) et ses textes secondaires. */
+    val bannerInk get() = cur.bannerInk
+    val hasBanner get() = cur.hasBanner
+    fun headerFg(alpha: Int): Int = (cur.bannerInk and 0x00FFFFFF) or (cur.inkAlpha(alpha) shl 24)
+    fun headerButton(ctx: Context, active: Boolean) = cur.headerButton(ctx, active)
+    fun headerTint(active: Boolean) = cur.headerTint(active)
+    fun badge(ctx: Context) = cur.badge(ctx)
+    fun caption(ctx: Context) = cur.caption(ctx)
+    val captionInk get() = cur.captionInk
+    fun tag(ctx: Context) = cur.tag(ctx)
+    fun railTab(ctx: Context, selected: Boolean) = cur.railTab(ctx, selected)
+    fun railInk(selected: Boolean) = cur.railInk(selected)
+    fun railIcon(selected: Boolean) = cur.railIcon(selected)
+    val railBg get() = cur.railBg
+    val railGap get() = cur.railGap
+    fun burst(ctx: Context) = cur.burst(ctx)
+    val sliderInk get() = cur.sliderInk
+    val notesOnCards get() = cur.notesOnCards
+    /** Les pastilles vont sous l'en-tête : tableau de bord (voyants pleine largeur) ou bandeau (BD). */
+    val chipsBelow get() = cur.gauges || cur.hasBanner
 }

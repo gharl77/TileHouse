@@ -31,23 +31,30 @@ class PersonAlerts(private val app: App) : HaClient.Listener {
     fun rescan() {
         if (app.ha.demo || scanning) return
         val cams = app.config.rooms.flatMap { r -> r.entities.map { it.id } }.filter { it.startsWith("camera.") }.distinct()
-        if (cams.isEmpty()) { apply(emptyMap(), emptyMap()); return }
+        // Les caméras de l'accueil n'alertent pas, mais leur vignette dit aussi si elles sont hors ligne.
+        val shown = (cams + app.config.homeCameras).distinct()
+        if (shown.isEmpty()) { apply(emptyMap(), emptyMap(), emptySet()); return }
         scanning = true
         val found = HashMap<String, String>()
         val ring = HashMap<String, String>()
-        var left = cams.size
-        for (c in cams) CameraResolver.resolve(app, c) { info ->
-            for (s in info.personSensors) found.putIfAbsent(s, c)
-            for (s in info.ringSensors) ring.putIfAbsent(s, c)
-            if (--left == 0) { scanning = false; apply(found, ring) }
+        val health = HashSet<String>()
+        var left = shown.size
+        for (c in shown) CameraResolver.resolve(app, c) { info ->
+            if (c in cams) {
+                for (s in info.personSensors) found.putIfAbsent(s, c)
+                for (s in info.ringSensors) ring.putIfAbsent(s, c)
+            }
+            health.addAll(info.health)
+            if (--left == 0) { scanning = false; apply(found, ring, health) }
         }
     }
 
-    private fun apply(map: Map<String, String>, ring: Map<String, String>) {
+    /** Détecteurs et sonnettes, plus ce dont dépend la vignette des caméras (lien, pile, image, événements) : suivis en permanence. */
+    private fun apply(map: Map<String, String>, ring: Map<String, String>, health: Set<String>) {
         sensors = map
         rings = ring
         last.keys.retainAll(map.keys + ring.keys)
-        app.ha.setExtraEntities(map.keys + ring.keys)
+        app.ha.setExtraEntities(map.keys + ring.keys + health)
     }
 
     private val PERSON = setOf("person", "human", "personne", "face", "pet_person")

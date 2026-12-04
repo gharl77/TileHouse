@@ -236,12 +236,15 @@ internal fun MainActivity.updateBirthdayBanner() {
     birthdays.take(3).forEachIndexed { i, title ->
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = if (Skin.gauges) Skin.chip(this@updateBirthdayBanner, 1).first else roundRect(0xFFFBEAF0.toInt(), dpf(16))
-            setPadding(dp(18), dp(11), dp(22), dp(11))
+            // Bande dessinée : une case bleu nuit, le vœu en lettrage doré.
+            background = if (Skin.hasBanner) Skin.card(this@updateBirthdayBanner, dpf(16)) else if (Skin.gauges) Skin.chip(this@updateBirthdayBanner, 1).first else roundRect(0xFFFBEAF0.toInt(), dpf(16))
+            setPadding(dp(18), dp(11), dp(if (Skin.hasBanner) 28 else 22), dp(if (Skin.hasBanner) 16 else 11))
         }
-        val ink = if (Skin.gauges) Skin.accent else 0xFF4B1528.toInt()
+        val ink = if (Skin.gauges || Skin.hasBanner) Skin.accent else 0xFF4B1528.toInt()
         row.addView(label(24f, ink, text = "🎂"), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(12) })
-        row.addView(label(19f, ink, true, HomeCare.birthdayText(title)))
+        row.addView(label(19f, ink, true, HomeCare.birthdayText(title)).apply {
+            if (Skin.hasBanner) Skin.titleFace?.let { typeface = it; isAllCaps = Skin.titleCaps; letterSpacing = 0.06f; textSize = 24f * Skin.textScale }
+        })
         // Accueil par priorité : l'écart entre les cartes est celui des cartes voisines.
         box.addView(row, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { if (priorityHome) topMargin = dp(if (i > 0) 10 else 0) else { topMargin = dp(4); bottomMargin = dp(10) } })
     }

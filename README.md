@@ -373,7 +373,8 @@ can be wiped. Hold a finger still on the panel for 3 seconds to finish early.
 | <img src="docs/screenshots/night-summary.png" alt="Good night window listing lights on, an unlocked door and open windows"> | <img src="docs/screenshots/cleaning-mode.png" alt="Screen locked for cleaning, with a countdown"> |
 
 **Home health.** Chips that exist only when there is a problem, each with its list on tap: **low batteries** (every battery of the
-house at or below a level you choose; phones and tablets are not counted), **devices offline** (devices of your rooms that Home
+house at or below a level you choose; phones and tablets are not counted; when a doorbell, a camera, a lock or a smoke, gas or
+water detector is among them, the chip names it: *Smoke Detector: battery 4 % · +1*), **devices offline** (devices of your rooms that Home
 Assistant can no longer reach; players and cameras are not counted) and **vacuum maintenance** (a filter, a brush or the water
 tank of a vacuum that exposes them, such as Dreame, near the end of its life).
 
@@ -474,6 +475,10 @@ Long‑press a tile to open its control panel:
 - Every camera in a room shows its **latest snapshot**, refreshed every minute while visible.
 - Battery cameras that can't produce a snapshot on demand (some Eufy models, for example) fall back to the camera's latest event image
   from Home Assistant.
+- Under its name, each camera says **how old its picture is**: *just now*, *26 min ago*, *3 days ago*. A battery camera often
+  gives the picture of its last event rather than a live one; TileHouse recognises it and dates it from that event. When the
+  camera is **offline**, it says so, with its battery when it is low (*Offline · 3 days ago · battery 4 %*, in amber), and its
+  live view says *Camera offline* right away instead of *Loading…*.
 - **Tap a camera** for a full‑screen **live view**. TileHouse tries the camera's own **RTSP** stream first when the integration
   publishes one, then Home Assistant's **HLS** stream if the camera offers one. Hardware decoding is used; 1080p streams are
   recommended on older tablets.
@@ -848,7 +853,7 @@ combines with either way of navigating and any skin. The classic home screen sta
 ### Skins
 
 A skin changes **how everything is drawn**: tiles, chips, cards, control windows, notifications, timers and *This morning*.
-The structure stays the same (only Cockpit moves the chips under the header and redraws the weather card), and so do the theme and wallpaper you chose. The tablet's settings screens are not affected.
+The structure stays the same (only Cockpit and Comic book move the chips under the header, and Cockpit redraws the weather card), and so do the theme and wallpaper you chose. The tablet's settings screens are not affected.
 
 - **HomeKit** (default): glass tiles; a device that is on turns its tile white.
 - **Minimal**: no filled tiles, thin lines under each device, light typography; a device that is on gets a coloured icon and
@@ -872,6 +877,12 @@ The structure stays the same (only Cockpit moves the chips under the header and 
   Long statuses are shortened (a thermostat shows `20.5° → 21°`).
 - **Large print**: the HomeKit look with very large, high-contrast text and 3 tiles per row, readable from across the room.
   The header keeps its chips on one row, alerts first; a **+N** chip opens the full list.
+- **Comic book**: a comic-book page at night. Cards, tiles, chips and control windows are night-blue panels **outlined in ink with
+  a hard shadow**; the header is a **gold banner**; the rooms on the left are tabs, the one shown in gold. Titles use comic
+  lettering (Bangers) in capitals, card titles sit in **cream captions** (*WEATHER*, *CALENDAR*, *MESSAGE*), the author of a family
+  message is a gold tag, a message less than three hours old wears a **NEW!** star and you write one with the **WRITE!** star.
+  Text uses Comic Neue. The theme keeps its background gradient, its decorations and its greeting (autumn leaves, Christmas,
+  Valentine's hearts…), with a dot screen over it.
 
 Pastel and Neon follow the active theme (or wallpaper): changing it changes their colour.
 
@@ -886,6 +897,10 @@ Pastel and Neon follow the active theme (or wallpaper): changing it changes thei
 | Compact | Large print |
 |---|---|
 | <img src="docs/screenshots/skin-compact.png" alt="Compact skin"> | <img src="docs/screenshots/skin-confort.png" alt="Large print skin"> |
+
+| Comic book: home screen | Comic book: a room |
+|---|---|
+| <img src="docs/screenshots/skin-bd.png" alt="Comic book skin: gold banner, ink-outlined night-blue panels with cream captions, a WRITE! star"> | <img src="docs/screenshots/skin-bd-room.png" alt="Comic book skin in a room: ink-outlined tiles with hard shadows, gold for what is on"> |
 
 | Cockpit: home screen | Cockpit: a room |
 |---|---|
@@ -1070,8 +1085,8 @@ The device stays the same even if you reinstall the app or move your configurati
 
 Turn on **Demo mode** (tablet: *Settings → Connection*; web page: *Connection*), or tap **Try the demo** on the welcome
 screen. TileHouse then shows a fictional house with 10 rooms, about 70 devices, cameras, weather, calendars and people. Everything
-reacts to touch, but nothing leaves the tablet. Your own configuration is kept aside and comes back as soon as you leave the demo
-(or save a real Home Assistant connection).
+reacts to touch, but nothing leaves the tablet. Your own configuration and notifications are kept aside and come back as soon as
+you leave the demo (or save a real Home Assistant connection).
 
 ### Backup and restore
 
@@ -1213,5 +1228,7 @@ TileHouse uses **calendar versioning**: `YEAR.MONTH.N`, where `N` is the release
 ## License
 
 [MIT](LICENSE) © 2026 gharl77
+
+The fonts of the Comic book skin, Bangers and Comic Neue, are under the [SIL Open Font License](app/src/main/assets/licences/).
 
 TileHouse is not affiliated with Home Assistant, Nabu Casa or Apple. "Home Assistant" is a trademark of its respective owner.

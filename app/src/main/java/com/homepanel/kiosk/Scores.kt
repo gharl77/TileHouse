@@ -83,7 +83,7 @@ class ScoresButton(ctx: Context) : ImageView(ctx) {
 
     fun set(games: List<Scores.Game>) {
         visibility = if (games.isEmpty()) View.GONE else View.VISIBLE
-        imageTintList = android.content.res.ColorStateList.valueOf(if (games.any { it.live }) Skin.accent else Skin.fg(0xE6))
+        styleHeaderButton(this, this, games.any { it.live })
     }
 }
 

@@ -15,10 +15,10 @@ class BatteryView(ctx: Context) : View(ctx) {
         private set
     var charging = false
         private set
-    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = ctx.dpf(1.6f); color = Skin.fg(0xCC) }
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = ctx.dpf(1.6f); color = Skin.headerFg(0xCC) }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = ctx.dpf(15); color = Skin.fg(0xE6); typeface = Skin.medium
+        textSize = ctx.dpf(15); color = Skin.headerFg(0xE6); typeface = Skin.medium
     }
     private val bolt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Skin.ink }
     private val body = RectF()
@@ -50,12 +50,12 @@ class BatteryView(ctx: Context) : View(ctx) {
         body.set(x, cy - bh / 2f, x + bw, cy + bh / 2f)
         c.drawRoundRect(body, context.dpf(3), context.dpf(3), stroke)
         // Borne +
-        fill.color = Skin.fg(0xCC)
+        fill.color = Skin.headerFg(0xCC)
         c.drawRoundRect(RectF(body.right + context.dpf(1), cy - bh / 5f, body.right + context.dpf(3), cy + bh / 5f), 2f, 2f, fill)
         // Remplissage : vert en charge, rouge sous 20 %, blanc sinon
         val p = context.dpf(2.4f)
         inner.set(body.left + p, body.top + p, body.left + p + (bw - 2 * p) * level.coerceIn(0, 100) / 100f, body.bottom - p)
-        fill.color = when { charging -> 0xFF34C759.toInt(); level < 20 -> 0xFFFF453A.toInt(); else -> Skin.fg(0xE6) }
+        fill.color = when { charging -> 0xFF34C759.toInt(); level < 20 -> 0xFFFF453A.toInt(); else -> Skin.headerFg(0xE6) }
         c.drawRoundRect(inner, context.dpf(1.5f), context.dpf(1.5f), fill)
         if (charging) {
             // Éclair au centre

@@ -124,11 +124,26 @@ internal fun MainActivity.refreshSnapshots() {
         // Une vignette dans une carte masquée (carte sous condition) n'a pas besoin d'image.
         if (!v.isShown) continue
         val w = if (v.width > 0) v.width else dp(400)
-        app.snapshots.load(id, w) { bmp ->
+        app.snapshots.loadFrom(id, w) { bmp, image ->
             // La pièce a pu changer entre-temps : on libère l'image si la vignette n'est plus affichée.
-            if (bmp != null && cameraTiles[id].any { it === v } && v.isAttachedToWindow) v.setBitmap(bmp) else bmp?.recycle()
+            val here = cameraTiles[id].any { it === v } && v.isAttachedToWindow
+            if (bmp != null && here) { v.source = image; v.setBitmap(bmp) } else bmp?.recycle()
+            if (here) v.describe = { t -> cameraNote(id, t) }
         }
     }
+}
+
+/**
+ * Ce que dit la vignette de la caméra [id] sous son nom : l'âge de l'image (celle d'un événement date de cet événement),
+ * et si la caméra est hors ligne ou sa pile faible.
+ */
+internal fun MainActivity.cameraNote(id: String, tile: CameraTileView): Pair<String, Boolean> {
+    val s = app.ha.states
+    val info = CameraResolver.cached(id)
+    val image = tile.source
+    val taken = if (image == null) tile.loadedWall else CameraHealth.takenAt(s[image], info?.events.orEmpty().map { s[it] })
+    return CameraHealth.note(CameraHealth.offline(s[id], info?.links.orEmpty().map { s[it] }), CameraHealth.battery(info?.batteries.orEmpty().map { s[it] }),
+        taken, System.currentTimeMillis(), cfg.batteryLow)
 }
 
 internal fun MainActivity.openLive(re: RoomEntity, room: Room) {
