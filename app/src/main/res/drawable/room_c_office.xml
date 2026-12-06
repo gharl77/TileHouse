@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icône de pièce en couleur (bande dessinée), dessinée pour TileHouse. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+    <path android:pathData="M7.5,7h33.0a2.5,2.5 0 0 1 2.5,2.5v21.0a2.5,2.5 0 0 1 -2.5,2.5h-33.0a2.5,2.5 0 0 1 -2.5,-2.5v-21.0a2.5,2.5 0 0 1 2.5,-2.5z" android:fillColor="#FF2A2F45" android:strokeColor="#FF0B0D14" android:strokeWidth="1.6" android:strokeLineJoin="round" android:strokeLineCap="round" />
+    <path android:pathData="M9,10h30a1,1 0 0 1 1,1v18a1,1 0 0 1 -1,1h-30a1,1 0 0 1 -1,-1v-18a1,1 0 0 1 1,-1z" android:fillColor="#FF5DA9E9" android:strokeColor="#FF0B0D14" android:strokeWidth="1.6" android:strokeLineJoin="round" android:strokeLineCap="round" />
+    <path android:pathData="M12,15h14M12,19h20M12,23h10" android:strokeColor="#FFF4F5F8" android:strokeWidth="1.8" android:strokeLineJoin="round" android:strokeLineCap="round" />
+    <path android:pathData="M21,33h6v5h-6z" android:fillColor="#FFC9CEDB" android:strokeColor="#FF0B0D14" android:strokeWidth="1.4" android:strokeLineJoin="round" android:strokeLineCap="round" />
+    <path android:pathData="M16,38h16a2,2 0 0 1 2,2v0a2,2 0 0 1 -2,2h-16a2,2 0 0 1 -2,-2v0a2,2 0 0 1 2,-2z" android:fillColor="#FFC9CEDB" android:strokeColor="#FF0B0D14" android:strokeWidth="1.4" android:strokeLineJoin="round" android:strokeLineCap="round" />
+</vector>

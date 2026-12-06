@@ -44,8 +44,15 @@ internal fun MainActivity.showRoom() {
     // Navigation latérale : le rail remplace la flèche de retour.
     backBtn.visibility = if (cfg.sideNav) View.GONE else View.VISIBLE
     updateRail()
-    subtitleView.visibility = View.GONE
     titleView.text = room.name
+    // Bande dessinée : le numéro de page sous le nom de la pièce, comme dans le tableau de bord de Home Assistant.
+    subtitleView.text = if (Skin.cover) "– " + (roomIndex + 1) + " –" else ""
+    subtitleView.visibility = if (Skin.cover) View.VISIBLE else View.GONE
+    if (Skin.cover) updateMasthead()
+    // Bande dessinée : cartouche « Pendant ce temps… » (présence et lumières de la pièce) tout en haut, comme dans Home Assistant.
+    if (Skin.cover) Cover.roomLine(room.entities.map { it.id }, app.ha.states)?.let { line ->
+        roomLineView = sectionLabel(line).apply { textSize = 16f * Skin.textScale; setPadding(dp(2), dp(2), 0, dp(12)) }.also { content.addView(it) }
+    }
 
     // Ordre d'une pièce : les caméras d'abord, puis les raccourcis, puis la carte « En lecture », puis les tuiles.
     // Les caméras ont toujours leur propre grille de grandes vignettes, en haut.
@@ -57,6 +64,7 @@ internal fun MainActivity.showRoom() {
         for (re in cams) {
             val v = CameraTileView(this)
             v.name = Present.displayName(re, app.ha.states[re.id], room.name)
+            v.caption = meanwhile(re.id)
             v.setOnClickListener { openLive(re, room) }
             grid.addView(v)
             cameraTiles.add(re.id, v)
@@ -101,6 +109,7 @@ internal fun MainActivity.showRoom() {
         content.addView(label(16f, Skin.fg(0xB3), text = tr("Cette pièce est vide. Ajoutez des appareils dans les réglages.")).apply { setPadding(0, dp(24), 0, 0) })
     }
     updateChips(room)
+    tiltPanels()
 }
 
 /** Tuile d'un appareil, avec son toucher, son appui long et son glissement ; elle est suivie dans [MainActivity.tiles]. */
@@ -162,7 +171,9 @@ internal fun MainActivity.bindTile(t: TileView, re: RoomEntity, room: Room) {
     // Lumière à intensité variable allumée : son niveau remplit la tuile.
     val level = e?.takeIf { it.domain == "light" && Present.supportsBrightness(it) }?.let { Present.brightnessPct(it) }
     t.bind(Present.displayName(re, e, room.name), status, Present.active(e), Present.lost(e), Present.accent(e), Present.icon(re.id, e), level,
-        switchable = Present.domain(re.id) in setOf("light", "switch", "input_boolean", "fan"))
+        switchable = Present.domain(re.id) in setOf("light", "switch", "input_boolean", "fan"),
+        dimmable = e != null && e.domain == "light" && Present.supportsBrightness(e) && !Present.lost(e))
+    t.sticker = if (Skin.cover) Cover.sticker(e) else null
 }
 
 /** HA injoignable : on le dit plutôt que d'ignorer le toucher sans rien montrer. */

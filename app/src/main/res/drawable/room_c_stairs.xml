@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icône de pièce en couleur (bande dessinée), dessinée pour TileHouse. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+    <path android:pathData="M4,42v-8h9v-8h9v-8h9v-8h9v-6h4v38z" android:fillColor="#FFB07A3E" android:strokeColor="#FF0B0D14" android:strokeWidth="1.6" android:strokeLineJoin="round" android:strokeLineCap="round" />
+    <path android:pathData="M13,34v8M22,26v16M31,18v24M40,10v32" android:strokeColor="#FF8A5A2B" android:strokeWidth="1.2" android:strokeLineJoin="round" android:strokeLineCap="round" />
+    <path android:pathData="M4,34h9M13,26h9M22,18h9M31,10h9" android:strokeColor="#FFE0B27A" android:strokeWidth="1.4" android:strokeLineJoin="round" android:strokeLineCap="round" />
+</vector>

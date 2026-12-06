@@ -20,20 +20,23 @@ import android.widget.TextView
 class BellView(ctx: Context) : FrameLayout(ctx) {
     private val badge = ctx.label(12f, Skin.ink, true).apply {
         gravity = Gravity.CENTER
-        background = roundRect(0xFFFF3B30.toInt(), ctx.dpf(10))
+        background = Skin.alertBadge(ctx)?.first ?: roundRect(0xFFFF3B30.toInt(), ctx.dpf(10))
+        Skin.alertBadge(ctx)?.let { setTextColor(it.second) }
         setPadding(ctx.dp(5), 0, ctx.dp(5), 0)
         minWidth = ctx.dp(20)
     }
 
+    init { cornerBadge(badge) }
+
     init {
         addView(ImageView(ctx).apply {
             setImageResource(R.drawable.ic_bell)
-            imageTintList = ColorStateList.valueOf(Skin.headerTint(false))
+            tintHeaderIcon(this, false, "bell")
         }, LayoutParams(ctx.dp(30), ctx.dp(30), Gravity.CENTER))
         addView(badge, LayoutParams(WRAP_CONTENT, ctx.dp(20), Gravity.TOP or Gravity.END))
-        setPadding(ctx.dp(6), ctx.dp(4), ctx.dp(4), ctx.dp(4))
+        setPadding(ctx.dp(5), ctx.dp(4), ctx.dp(5), ctx.dp(4))
         isClickable = true
-        background = Skin.headerButton(ctx, false) ?: android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Skin.fg(0x33)), null, oval(Skin.ink))
+        background = Skin.headerButton(ctx, false, "bell") ?: android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Skin.fg(0x33)), null, oval(Skin.ink))
         visibility = View.GONE
     }
 
@@ -100,7 +103,7 @@ class NotificationCenter(private val act: MainActivity, private val store: Notic
 
         val panel = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply { setColor(Skin.panel); cornerRadius = act.dpf(26); setStroke(act.dp(1), Skin.fg(0x26)) }
+            background = if (Skin.cover) Skin.panelBg(act, act.dpf(26)) else GradientDrawable().apply { setColor(Skin.panel); cornerRadius = act.dpf(26); setStroke(act.dp(1), Skin.fg(0x26)) }
             setPadding(act.dp(26), act.dp(22), act.dp(26), act.dp(22))
             isClickable = true
         }
@@ -131,7 +134,7 @@ class NotificationCenter(private val act: MainActivity, private val store: Notic
     private fun smallButton(text: String, onClick: () -> Unit) = act.label(15f, Skin.ink).apply {
         this.text = text
         typeface = Skin.medium
-        background = roundRect(Skin.fg(0x24), act.dpf(18))
+        background = act.box(Skin.fg(0x24), act.dpf(18))
         setPadding(act.dp(16), act.dp(9), act.dp(16), act.dp(9))
         setOnClickListener { onClick() }
     }
@@ -175,7 +178,7 @@ class NotificationCenter(private val act: MainActivity, private val store: Notic
         allBtn.visibility = if (items.isEmpty() || selecting || showHistory) View.GONE else View.VISIBLE
         footer.visibility = if (selecting) View.VISIBLE else View.GONE
         markSel.text = tr("Marquer comme lu") + if (selected.isNotEmpty()) " (${selected.size})" else ""
-        markSel.background = roundRect(if (selected.isEmpty()) 0x33FFB300 else Skin.accent, act.dpf(14))
+        markSel.background = act.box(if (selected.isEmpty()) 0x33FFB300 else Skin.accent, act.dpf(14))
 
         list.removeAllViews()
         for (b in thumbs) b.recycle()
@@ -198,7 +201,7 @@ class NotificationCenter(private val act: MainActivity, private val store: Notic
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(act.dp(12), act.dp(12), act.dp(12), act.dp(12))
-            background = roundRect(if (sel) 0x33FFB300 else Skin.fg(0x0F), act.dpf(16))
+            background = act.box(if (sel) 0x33FFB300 else Skin.fg(0x0F), act.dpf(16))
             isClickable = true
             setOnClickListener {
                 when {

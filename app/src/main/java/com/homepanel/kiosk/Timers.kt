@@ -120,11 +120,11 @@ class TimerPanel(private val act: MainActivity) : FrameLayout(act) {
     /** Avertissement : le volume d'alarme de la tablette est à zéro, la sonnerie de fin ne s'entendrait pas. */
     private val muted = LinearLayout(act).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-        background = roundRect(0x33FF9F0A, act.dpf(14))
+        background = act.box(0x33FF9F0A, act.dpf(14))
         setPadding(act.dp(16), act.dp(10), act.dp(10), act.dp(10))
         addView(act.label(15f, Skin.ink, text = "🔇  " + tr("Le volume d'alarme de la tablette est à zéro : la sonnerie de fin ne s'entendra pas.")), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         addView(act.label(15f, Skin.onPrimary, true, tr("Monter le volume")).apply {
-            background = roundRect(Skin.accent, act.dpf(12))
+            background = act.box(Skin.accent, act.dpf(12))
             setPadding(act.dp(14), act.dp(9), act.dp(14), act.dp(9))
             setOnClickListener { TimerAlarm.raiseVolume(act); checkVolume() }
         }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = act.dp(10) })
@@ -142,7 +142,7 @@ class TimerPanel(private val act: MainActivity) : FrameLayout(act) {
 
         val panel = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply { setColor(Skin.panel); cornerRadius = act.dpf(26); setStroke(act.dp(1), Skin.fg(0x26)) }
+            background = if (Skin.cover) Skin.panelBg(act, act.dpf(26)) else GradientDrawable().apply { setColor(Skin.panel); cornerRadius = act.dpf(26); setStroke(act.dp(1), Skin.fg(0x26)) }
             setPadding(act.dp(28), act.dp(22), act.dp(28), act.dp(24))
             isClickable = true
         }
@@ -174,7 +174,7 @@ class TimerPanel(private val act: MainActivity) : FrameLayout(act) {
         custom.addView(act.roundIcon(R.drawable.ic_plus, 56, Skin.fg(0x24), Skin.ink) { customMin = minOf(240, customMin + if (customMin >= 10) 5 else 1); renderCustom() })
         custom.addView(act.label(18f, Skin.onPrimary, true, tr("Démarrer")).apply {
             gravity = Gravity.CENTER
-            background = roundRect(Skin.accent, act.dpf(16))
+            background = act.box(Skin.accent, act.dpf(16))
             setPadding(act.dp(26), act.dp(14), act.dp(26), act.dp(14))
             setOnClickListener { KitchenTimers.start(customMin) }
         }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = act.dp(12) })
@@ -191,7 +191,7 @@ class TimerPanel(private val act: MainActivity) : FrameLayout(act) {
     private fun chip(text: String, onClick: () -> Unit) = act.label(19f, Skin.ink).apply {
         this.text = text; gravity = Gravity.CENTER
         typeface = Skin.medium
-        background = roundRect(Skin.fg(0x24), act.dpf(16))
+        background = act.box(Skin.fg(0x24), act.dpf(16))
         setOnClickListener { onClick() }
     }
 
@@ -224,7 +224,7 @@ class TimerPanel(private val act: MainActivity) : FrameLayout(act) {
             favorites.addView(act.label(17f, Skin.onPrimary).apply {
                 text = "$name · " + (if (min < 60) "$min min" else "${min / 60} h" + if (min % 60 > 0) " ${min % 60}" else "")
                 typeface = Skin.medium
-                background = roundRect(Skin.accent, act.dpf(16))
+                background = act.box(Skin.accent, act.dpf(16))
                 setPadding(act.dp(18), act.dp(12), act.dp(18), act.dp(12))
                 setOnClickListener { KitchenTimers.start(min, name = name) }
             })
@@ -248,7 +248,7 @@ class TimerPanel(private val act: MainActivity) : FrameLayout(act) {
                 val r = LinearLayout(act).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     setPadding(act.dp(18), act.dp(10), act.dp(12), act.dp(10))
-                    background = roundRect(Skin.fg(0x14), act.dpf(18))
+                    background = act.box(Skin.fg(0x14), act.dpf(18))
                 }
                 val col = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
                 col.addView(time)

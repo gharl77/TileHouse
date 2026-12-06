@@ -51,6 +51,8 @@ class HaClient {
         private set
     /** Version de Home Assistant annoncée à la connexion. */
     @Volatile var haVersion: String? = null
+    /** Nom donné à la maison dans Home Assistant (titre de la couverture en bande dessinée). */
+    @Volatile var locationName: String? = null
         private set
     var lastError: String? = null
         private set
@@ -120,8 +122,12 @@ class HaClient {
     /** Entités suivies en permanence en plus de l'écran (ex. détecteurs de personne des caméras). */
     fun setExtraEntities(ids: Set<String>) { extraIds = HashSet(ids); resubscribe() }
 
+    /** Entités de la couverture en bande dessinée : personnes dont on prend la photo et piles de leurs téléphones. */
+    fun setCoverEntities(ids: Set<String>) { if (ids != coverIds) { coverIds = HashSet(ids); resubscribe() } }
+    private var coverIds: Set<String> = emptySet()
+
     private fun resubscribe() {
-        val all = requestedIds + extraIds
+        val all = requestedIds + extraIds + coverIds
         if (all == entityIds) return
         entityIds = all
         if (status == Status.CONNECTED && !demo) subscribe()
@@ -224,6 +230,7 @@ class HaClient {
                 subscriptionId = -1
                 setStatus(Status.CONNECTED)
                 subscribe()
+                request("get_config") { r -> r.optJSONObject("result")?.optString("location_name")?.trim()?.takeIf { it.isNotEmpty() }?.let { locationName = it } }
             }
             "auth_invalid" -> {
                 lastError = tr("Jeton refusé")

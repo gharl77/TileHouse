@@ -86,6 +86,7 @@ class WebServer(private val app: App) {
                 val len = headers["content-length"]?.toIntOrNull() ?: 0
                 if (method == "POST" && path == "/api/update/upload") { respond(s, upload(headers, input, len)); return }
                 if (method == "POST" && path == "/api/wallpaper/upload") { respond(s, uploadWallpaper(headers, input, len)); return }
+                if (method == "POST" && path == "/api/avatar/upload") { respond(s, uploadAvatar(headers, input, len, java.net.URLDecoder.decode(headers["x-entity"].orEmpty(), "UTF-8"))); return }
                 if (len > 2_000_000) { respond(s, Reply(413, JSON, err(tr("Requête trop grosse")))); return }
                 val body = ByteArray(len)
                 var off = 0
@@ -324,6 +325,7 @@ class WebServer(private val app: App) {
                 if (req.has("weather")) { cfg.weatherEntity = req.str("weather"); subs = true }
                 req.optJSONArray("calendars")?.let { a -> cfg.calendars = (0 until a.length()).map { a.getString(it) } }
                 req.optJSONArray("persons")?.let { a -> cfg.persons = (0 until a.length()).map { a.getString(it) }; subs = true }
+                req.optJSONObject("personPhotos")?.let { cfg.personPhotos = Avatars.clean(it) }
                 req.optJSONArray("floorOrder")?.let { a -> cfg.setFloorOrder((0 until a.length()).map { a.getString(it) }) }
                 if (subs || homeExtras) app.ha.setEntities(cfg.allEntityIds())
                 // MQTT : connexion au broker (le mot de passe n'est jamais renvoyé)
@@ -425,6 +427,16 @@ class WebServer(private val app: App) {
             "POST /api/crash/clear" -> ok(onMain { CrashLog.clear(app); app.mqtt.publishAll(); state() })
             "GET /api/wallpaper/preview" -> ok(JSONObject().put("data", if (app.config.demo) "" else PhotoWallpaper.previewBase64(app) ?: "")
                 .put("immich", if (app.config.demo) "" else PhotoWallpaper.previewBase64(app, PhotoWallpaper.IMMICH) ?: ""))
+            // Photos des avatars (bande dessinée) : aperçus des images envoyées, et retrait d'une image.
+            "POST /api/avatar/preview" -> ok(JSONObject().apply {
+                val ids = req.optJSONArray("ids")
+                if (ids != null && !app.config.demo) for (i in 0 until ids.length()) Avatars.preview(app, ids.getString(i))?.let { put(ids.getString(i), it) }
+            })
+            "POST /api/avatar/delete" -> ok(onMain {
+                val id = req.str("id"); Avatars.delete(app, id)
+                val cfg = app.config; cfg.personPhotos = cfg.personPhotos.apply { remove(id) }
+                app.notifyConfigChanged(); state()
+            })
             "POST /api/wallpaper/next" -> ok(onMain { app.refreshImmichWallpaper(force = true); state() })
             "POST /api/wallpaper/delete" -> ok(onMain {
                 PhotoWallpaper.delete(app)
@@ -542,7 +554,7 @@ class WebServer(private val app: App) {
             .put("home", JSONObject()
                 .put("weather", cfg.weatherEntity)
                 .put("calendars", JSONArray(cfg.calendars))
-                .put("persons", JSONArray(cfg.persons))
+                .put("persons", JSONArray(cfg.persons)).put("personPhotos", cfg.personPhotos)
                 .put("recycleCalendar", cfg.recycleCalendar).put("wasteCalendar", cfg.wasteCalendar)
                 .put("recycleKeyword", cfg.recycleKeyword).put("wasteKeyword", cfg.wasteKeyword)
                 .put("peakCalendar", cfg.peakCalendar).put("peakReminder", cfg.peakReminder)
@@ -767,6 +779,28 @@ class WebServer(private val app: App) {
             app.config.chooseWallpaper(PhotoWallpaper.KEY)
             app.notifyConfigChanged()
             state()
+        })
+    }
+
+    /** Reçoit une image (corps binaire) pour l'avatar de la présence nommée dans l'en-tête X-Entity. */
+    private fun uploadAvatar(headers: Map<String, String>, input: InputStream, len: Int, id: String): Reply {
+        fun refuse(r: Reply): Reply {
+            if (len in 1..30_000_000) { val buf = ByteArray(64 * 1024); var left = len; while (left > 0) { val n = input.read(buf, 0, minOf(buf.size, left)); if (n < 0) break; left -= n } }
+            return r
+        }
+        checkPin(headers["x-pin"])?.let { return refuse(it) }
+        if (headers["content-type"]?.startsWith("image/") != true) return refuse(Reply(400, JSON, err(tr("Type de contenu invalide"))))
+        if (app.config.demo) return refuse(Reply(409, JSON, err(tr("Quittez le mode démo pour changer la photo."))))
+        if (id.isEmpty() || id !in app.config.persons) return refuse(Reply(400, JSON, err(tr("Requête invalide"))))
+        if (len <= 0 || len > 25_000_000) return refuse(Reply(413, JSON, err(tr("Fichier vide ou trop gros"))))
+        val bytes = ByteArray(len)
+        var off = 0
+        while (off < len) { val n = input.read(bytes, off, len - off); if (n < 0) break; off += n }
+        if (off < len) return Reply(400, JSON, err(tr("Envoi interrompu")))
+        Avatars.save(app, id, bytes)?.let { return Reply(400, JSON, err(it)) }
+        return ok(onMain {
+            val cfg = app.config; cfg.personPhotos = cfg.personPhotos.put(id, Avatars.UPLOAD)
+            app.notifyConfigChanged(); state()
         })
     }
 

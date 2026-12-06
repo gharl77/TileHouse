@@ -70,6 +70,14 @@ object PhotoWallpaper {
         finally { if (small !== bmp) small.recycle(); bmp.recycle() }
     }
 
+    /** Rotation (en degrés) qui redresse une photo de téléphone d'après son EXIF. */
+    fun rotation(bytes: ByteArray): Int = when (orientation(bytes)) {
+        android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90
+        android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180
+        android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270
+        else -> 0
+    }
+
     private fun orientation(bytes: ByteArray): Int = try {
         android.media.ExifInterface(java.io.ByteArrayInputStream(bytes))
             .getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL)

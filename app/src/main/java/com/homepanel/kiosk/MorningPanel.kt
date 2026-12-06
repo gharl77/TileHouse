@@ -39,7 +39,7 @@ class MorningPanel(private val act: MainActivity, private val onRead: () -> Unit
 
         val panel = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply { setColor(Skin.panel); cornerRadius = act.dpf(26); setStroke(act.dp(1), Skin.fg(0x26)) }
+            background = if (Skin.cover) Skin.panelBg(act, act.dpf(26)) else GradientDrawable().apply { setColor(Skin.panel); cornerRadius = act.dpf(26); setStroke(act.dp(1), Skin.fg(0x26)) }
             setPadding(act.dp(28), act.dp(22), act.dp(28), act.dp(10))
             isClickable = true
         }

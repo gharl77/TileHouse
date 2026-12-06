@@ -31,7 +31,7 @@ object Rail {
 }
 
 /** Sections qu'on peut masquer, dans l'ordre où les réglages les proposent. */
-val SECTIONS = listOf("birthdays", "notes", "trackers", "weather", "agenda", "shortcuts", "favorites", "previews", "cameras", "energy", "scores", "timers", "lists", "music", "morning")
+val SECTIONS = listOf("birthdays", "notes", "trackers", "weather", "agenda", "shortcuts", "favorites", "previews", "cameras", "energy", "scores", "timers", "lists", "music", "morning", "bell")
 
 class ConfigStore(ctx: Context) {
     private val p = ctx.getSharedPreferences("config", Context.MODE_PRIVATE)
@@ -198,7 +198,7 @@ class ConfigStore(ctx: Context) {
     /** Écran de veille : "black" (noir), "clock" (heure + météo), "radar" (balayage et voyants) ou "photos" (cadre photo). */
     var dimStyle: String
         get() = p.getString("dimStyle", "clock") ?: "clock"
-        set(v) = p.edit().putString("dimStyle", if (v in setOf("black", "photos", "radar")) v else "clock").apply()
+        set(v) = p.edit().putString("dimStyle", if (v in setOf("black", "photos", "radar", "city")) v else "clock").apply()
     /** Style réellement affiché : noir pendant les heures calmes. */
     val effectiveDimStyle: String get() = if (quietBlack && isQuietNow()) "black" else dimStyle
     /** Écran de veille noir pendant les heures calmes (décoché : les heures calmes ne coupent que le son). */
@@ -400,6 +400,13 @@ class ConfigStore(ctx: Context) {
     var shortcutAreas: JSONObject
         get() = if (demo) JSONObject().put("scene.movie_night", "living_room") else jsonObj("shortcutAreas")
         set(v) = p.edit().putString("shortcutAreas", v.toString()).apply()
+    /**
+     * Photo de chaque présence de la couverture en bande dessinée : identifiant de la présence → « person.x » (sa photo dans
+     * Home Assistant) ou « upload » (image envoyée depuis la page web, gardée sur la tablette).
+     */
+    var personPhotos: JSONObject
+        get() = if (demo) JSONObject() else jsonObj("personPhotos")
+        set(v) = p.edit().putString("personPhotos", v.toString()).apply()
     private val objCache = HashMap<String, Pair<String, JSONObject>>()
     private fun jsonObj(k: String): JSONObject {
         val raw = p.getString(k, "{}") ?: "{}"
@@ -732,7 +739,7 @@ class ConfigStore(ctx: Context) {
                 .put("scoreBefore", scoreBefore).put("scoreAfter", scoreAfter))
             .put("home", JSONObject()
                 .put("weather", weatherEntity).put("calendars", JSONArray(calendars))
-                .put("persons", JSONArray(persons)).put("recycleCalendar", recycleCalendar).put("wasteCalendar", wasteCalendar)
+                .put("persons", JSONArray(persons)).put("personPhotos", personPhotos).put("recycleCalendar", recycleCalendar).put("wasteCalendar", wasteCalendar)
                 .put("peakCalendar", peakCalendar).put("peakReminder", peakReminder).put("weatherAlerts", JSONArray(weatherAlerts))
                 .put("shortcuts", JSONArray(shortcuts)).put("shortcutRooms", shortcutRooms).put("customChips", customChips).put("morningSources", morningSources).put("timerPresets", timerPresets).put("todoLists", JSONArray(todoLists)).put("showNowPlaying", showNowPlaying).put("nowPlayingHidden", JSONArray(nowPlayingHidden)).put("nowPlayingShown", JSONArray(nowPlayingShown))
                 .put("summaryHidden", JSONArray(summaryHidden)).put("summaryShown", JSONArray(summaryShown)).put("energySensors", JSONArray(energySensors)).put("musicPlayers", JSONArray(musicPlayers)).put("hiddenSections", JSONArray(hiddenSections)).put("homeFavorites", JSONArray(homeFavorites)).put("homeCameras", JSONArray(homeCameras)).put("previewsOff", JSONArray(previewsOff)).put("sportSensors", JSONArray(sportSensors))
@@ -840,6 +847,7 @@ class ConfigStore(ctx: Context) {
             if (h.has("weather")) weatherEntity = h.str("weather")
             h.optJSONArray("calendars")?.let { a -> calendars = (0 until a.length()).map { a.getString(it) } }
             h.optJSONArray("persons")?.let { a -> persons = (0 until a.length()).map { a.getString(it) } }
+            h.optJSONObject("personPhotos")?.let { personPhotos = it }
             if (h.has("recycleCalendar")) recycleCalendar = h.str("recycleCalendar")
             if (h.has("wasteCalendar")) wasteCalendar = h.str("wasteCalendar")
             if (h.has("recycleKeyword")) recycleKeyword = h.str("recycleKeyword")

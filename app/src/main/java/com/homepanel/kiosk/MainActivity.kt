@@ -150,7 +150,7 @@ class MainActivity : Activity(), HaClient.Listener {
         Skin.banner(this)?.let { header.background = it; header.gravity = Gravity.CENTER_VERTICAL; header.setPadding(dp(18), dp(8), dp(18 + 5), dp(8 + 5)) }
         backBtn = ImageView(this).apply {
             setImageResource(R.drawable.ic_back)
-            imageTintList = android.content.res.ColorStateList.valueOf(Skin.bannerInk)
+            imageTintList = android.content.res.ColorStateList.valueOf(if (Skin.headerButton(this@MainActivity, false) != null) Skin.headerTint(false) else Skin.bannerInk)
             background = Skin.headerButton(this@MainActivity, false) ?: oval(Skin.soft)
             setPadding(dp(8), dp(8), dp(10), dp(8))
             setOnClickListener { goHome() }
@@ -158,12 +158,25 @@ class MainActivity : Activity(), HaClient.Listener {
         }
         header.addView(backBtn, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(16); topMargin = dp(2) })
         val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        titleView = label(34f, Skin.bannerInk, true).apply {
+        val boxed = Skin.titleBox(this, false) != null
+        titleView = label(34f, if (boxed) Skin.titleInk else Skin.bannerInk, true).apply {
             Skin.titleFace?.let { typeface = it; isAllCaps = Skin.titleCaps; letterSpacing = 0.06f; textSize = 42f * Skin.textScale; includeFontPadding = false }
         }
         subtitleView = label(16f, Skin.headerFg(0xCC), Skin.hasBanner)
         chipsView = FlowLayout(this)
-        titles.addView(titleView)
+        ribbonView = null; issueRow = null
+        if (boxed) {
+            // Bande dessinée : le titre dans un cartouche doré penché, le ruban de l'édition à côté, la ligne du numéro dessous.
+            titleView.apply { rotation = Skin.titleTilt; setPadding(dp(20), dp(7), dp(20 + 4), dp(3 + 4)); textSize = 40f * Skin.textScale; letterSpacing = 0.08f }
+            titleView.setOnClickListener { if (roomIndex == HOME) kapow() }
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false; setPadding(dp(4), dp(4), 0, dp(6)) }
+            row.addView(titleView, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+            ribbonView = bangers(17f * Skin.textScale, Skin.ink, "").apply { rotation = -5f; setPadding(dp(11), dp(5), dp(11 + 3), dp(3 + 3)); visibility = View.GONE }
+            row.addView(ribbonView, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
+            titles.clipChildren = false; header.clipChildren = false
+            titles.addView(row)
+            issueRow = buildIssueRow().also { titles.addView(it, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(6); bottomMargin = dp(4) }) }
+        } else titles.addView(titleView)
         titles.addView(subtitleView)
         // Tableau de bord : les voyants occupent toute la largeur, sous l'en-tête ; bande dessinée : sous le bandeau.
         if (!Skin.chipsBelow) titles.addView(chipsView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
@@ -178,13 +191,13 @@ class MainActivity : Activity(), HaClient.Listener {
         // Minuteries : icône toujours visible, temps restant de la plus proche quand une tourne.
         timerButton = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(4), dp(10), dp(4))
+            setPadding(dp(6), 0, dp(6), 0)
             addView(ImageView(context).apply {
                 setImageResource(R.drawable.ic_timer)
-                imageTintList = android.content.res.ColorStateList.valueOf(Skin.headerTint(false))
-            }, LinearLayout.LayoutParams(dp(28), dp(28)))
+                tintHeaderIcon(this, false, "timers")
+            }, LinearLayout.LayoutParams(dp(30), dp(30)))
             timerText = label(17f, Skin.bannerInk, true).apply { setPadding(dp(6), 0, 0, 0); visibility = View.GONE }
-            Skin.headerButton(context, false)?.let { background = it }
+            Skin.headerButton(context, false, "timers")?.let { background = it }
             addView(timerText)
             isClickable = true
             setOnClickListener { openTimers() }
@@ -199,18 +212,18 @@ class MainActivity : Activity(), HaClient.Listener {
         }
         timeRow.addView(cautionView, LinearLayout.LayoutParams(WRAP_CONTENT, dp(34)).apply { marginEnd = dp(12) })
         scoresButton = ScoresButton(this).apply { setOnClickListener { showScores() } }
-        timeRow.addView(scoresButton, LinearLayout.LayoutParams(dp(42), dp(40)).apply { marginEnd = dp(8) })
+        timeRow.addView(scoresButton, LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(8) })
         headerPlaying = NowPlayingChip(this)
-        timeRow.addView(headerPlaying, LinearLayout.LayoutParams(dp(42), dp(40)).apply { marginEnd = dp(8) })
-        timeRow.addView(timerButton, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) })
+        timeRow.addView(headerPlaying, LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(8) })
+        timeRow.addView(timerButton, LinearLayout.LayoutParams(WRAP_CONTENT, dp(42)).apply { marginEnd = dp(8) })
         todoButton = TodoButton(this).apply { setOnClickListener { openTodos() } }
-        timeRow.addView(todoButton, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) })
+        timeRow.addView(todoButton, LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(8) })
         musicButton = MusicButton(this).apply { setOnClickListener { openMusic() } }
-        timeRow.addView(musicButton, LinearLayout.LayoutParams(dp(42), dp(40)).apply { marginEnd = dp(8) })
+        timeRow.addView(musicButton, LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(8) })
         morningButton = HomeExtras.MorningButton(this).apply { setOnClickListener { openMorning() } }
-        timeRow.addView(morningButton, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) })
+        timeRow.addView(morningButton, LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(8) })
         bellView = BellView(this).apply { setOnClickListener { openCenter() } }
-        timeRow.addView(bellView, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(12) })
+        timeRow.addView(bellView, LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(12) })
         heureRow.addView(batteryView, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(14) })
         heureRow.addView(clockView)
         // Appui long sur l'heure ou la date : nettoyage de l'écran (tactile gelé 30 secondes).
@@ -291,16 +304,18 @@ class MainActivity : Activity(), HaClient.Listener {
     internal fun updateRail() {
         val box = railBox ?: return
         box.removeAllViews()
-        fun item(icon: Int, name: String, selected: Boolean, go: () -> Unit): View = LinearLayout(this).apply {
+        fun item(icon: Int, name: String, selected: Boolean, room: Boolean = false, go: () -> Unit): View = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
             setPadding(dp(2), 0, dp(2), 0)
             // Bande dessinée : chaque pièce est un onglet cerné d'encre, celle qui est affichée en or.
             val tab = Skin.railTab(this@MainActivity, selected)
             if (tab != null) background = tab else if (selected) background = roundRect(Skin.soft, dpf(14))
+            // Bande dessinée : les pièces sont illustrées en couleur (sans teinte), un peu plus grandes.
+            val art = Skin.cover && room
             addView(ImageView(context).apply {
-                setImageResource(icon)
-                imageTintList = android.content.res.ColorStateList.valueOf(Skin.railIcon(selected))
-            }, LinearLayout.LayoutParams(dp(24), dp(24)))
+                setImageResource(if (art) HomeText.roomArt(name, cfg.persons.mapNotNull { app.ha.states[it]?.let { e -> HomeText.personName(e) } }.toSet()) else icon)
+                imageTintList = if (art) null else android.content.res.ColorStateList.valueOf(Skin.railIcon(selected))
+            }, LinearLayout.LayoutParams(dp(if (art) 34 else 24), dp(if (art) 34 else 24)))
             if (name.isNotEmpty()) addView(label(11f, Skin.railInk(selected), selected || tab != null, name).apply {
                 gravity = Gravity.CENTER; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 0.9f); includeFontPadding = false
                 setPadding(0, dp(2), 0, 0)
@@ -317,7 +332,7 @@ class MainActivity : Activity(), HaClient.Listener {
         railPage = railPage.coerceIn(0, pages - 1)
         for (i in Rail.range(railPage, cfg.rooms.size)) {
             val room = cfg.rooms[i]
-            box.addView(item(HomeText.roomIcon(room.name), room.name, roomIndex == i) { if (roomIndex != i) openRoom(i) }.apply { contentDescription = room.name }, lp())
+            box.addView(item(HomeText.roomIcon(room.name), room.name, roomIndex == i, room = true) { if (roomIndex != i) openRoom(i) }.apply { contentDescription = room.name }, lp())
         }
         if (pages > 1) {
             val last = railPage == pages - 1
@@ -459,6 +474,7 @@ class MainActivity : Activity(), HaClient.Listener {
         updateScoresButton()
         timerButton.visibility = if (cfg.shows("timers")) View.VISIBLE else View.GONE
         refreshMorningDot()
+        onNoticesChanged()
         clockView.visibility = if (cfg.showClock) View.VISIBLE else View.GONE
         dateView.visibility = clockView.visibility
         batteryView.visibility = if (cfg.showBattery) View.VISIBLE else View.GONE
@@ -491,6 +507,9 @@ class MainActivity : Activity(), HaClient.Listener {
         calendarCard = null
         nowPlayingBox = null
         homePreviewBox = null
+        coverBox = null; roomLineView = null
+        coverAlert = null
+        onoWatched = null
         notesBox = null
         attentionBox = null; infoLine = null; priorityRefresh.clear(); priorityLayout.clear(); priorityKey = ""; handler.removeCallbacks(priorityLater)
         birthdayBox = null
@@ -630,6 +649,22 @@ class MainActivity : Activity(), HaClient.Listener {
     /** Voyant d'alerte principal (tableau de bord) : clignote tant qu'une alerte rouge n'a pas été vue ; un toucher l'acquitte. */
     internal lateinit var cautionView: TextView
     internal var cautionReds: Set<String> = emptySet()
+    /** Couverture de l'accueil (bande dessinée) et son bandeau « Attention ! », avec ce qu'ils montrent. */
+    internal var coverBox: LinearLayout? = null
+    /** En-tête de la bande dessinée : ruban de l'édition, ligne du numéro, onomatopées du titre. */
+    internal var ribbonView: TextView? = null
+    internal var issueRow: LinearLayout? = null
+    internal var kapowCount = 0
+    /** Onomatopées géantes : derniers états vus, coups de sonnette déjà montrés, dernière fois de chaque mot. */
+    internal val onoLast = HashMap<String, String>()
+    internal var onoRingSeen = -1L
+    internal var onoWatched: Set<String>? = null
+    internal val onoShown = HashMap<String, Long>()
+    internal var coverKey = ""
+    internal var coverAlert: LinearLayout? = null
+    internal var coverAlertKey = ""
+    /** Bande dessinée : cartouche « Pendant ce temps… » du haut de la pièce affichée. */
+    internal var roomLineView: TextView? = null
     internal var cautionAcked: Set<String> = emptySet()
     internal fun updateCaution(reds: Set<String>) {
         cautionReds = reds
@@ -679,6 +714,7 @@ class MainActivity : Activity(), HaClient.Listener {
         for ((id, v) in cameraTiles.all()) if (id in ids || CameraResolver.cached(id)?.health?.any { it in ids } == true) v.invalidate()
         checkTrackers(ids)
         checkShortcutsRun(ids)
+        checkOnomatopoeia(ids)
         // Capteur de présence : quelqu'un approche, l'écran sort de veille (le premier état reçu ne compte pas).
         for (id in cfg.wakeSensors) if (id in ids) {
             val on = app.ha.states[id]?.state == "on"
@@ -797,7 +833,7 @@ class MainActivity : Activity(), HaClient.Listener {
         clockView.text = t
         dateView.text = dateFmt.format(now).replaceFirstChar { it.uppercase() }
         if (dimmed) updateDimScreen()
-        if (roomIndex == HOME) titleView.text = Themes.greeting(cfg, Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
+        if (roomIndex == HOME) { titleView.text = homeTitle(); updateCover() }
     }
 
     internal fun checkDim() {
@@ -877,16 +913,20 @@ class MainActivity : Activity(), HaClient.Listener {
         val next = KitchenTimers.list.minByOrNull { it.remaining() }
         timerText.visibility = if (next == null) View.GONE else View.VISIBLE
         timerText.text = next?.let { KitchenTimers.format(it.remaining()) + if (KitchenTimers.list.size > 1) "  +${KitchenTimers.list.size - 1}" else "" } ?: ""
-        timerButton.background = Skin.headerButton(this@MainActivity, next != null) ?: if (next == null) null else roundRect(0x33FFB300, dpf(18))
+        timerButton.background = Skin.headerButton(this@MainActivity, next != null, "timers") ?: if (next == null) null else roundRect(0x33FFB300, dpf(18))
         if (Skin.hasBanner) {
-            timerText.setTextColor(Skin.headerTint(next != null))
-            (timerButton.getChildAt(0) as? ImageView)?.imageTintList = android.content.res.ColorStateList.valueOf(Skin.headerTint(next != null))
+            timerText.setTextColor(if (Skin.inkedHeaderIcons) 0xFF0B0D14.toInt() else Skin.headerTint(next != null, "timers"))
+            (timerButton.getChildAt(0) as? ImageView)?.let { tintHeaderIcon(it, next != null, "timers") }
         }
         if (roomIndex == HOME) updateHomePreviews()
     }
 
     internal lateinit var bellView: BellView
-    internal val onNoticesChanged: () -> Unit = { bellView.setCount(app.notices.count, app.notices.historyCount > 0) }
+    internal val onNoticesChanged: () -> Unit = {
+        bellView.setCount(app.notices.count, app.notices.historyCount > 0)
+        // Cloche masquée dans les réglages : les notifications s'affichent toujours, seule l'icône disparaît.
+        if (!cfg.shows("bell")) bellView.visibility = View.GONE
+    }
 
     // ------------------------------------------------------------ réglages
 

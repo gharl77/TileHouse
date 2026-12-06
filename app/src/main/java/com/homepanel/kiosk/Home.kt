@@ -108,6 +108,46 @@ object HomeText {
         else -> "🌡️"
     }
 
+    /**
+     * Illustration en couleur d'une pièce d'après son nom (bande dessinée) ; une pièce qui porte le prénom d'une personne
+     * de la maison ([people]) est une chambre d'enfant.
+     */
+    fun roomArt(name: String, people: Set<String> = emptySet()): Int {
+        val n = name.lowercase()
+        fun has(vararg w: String) = w.any { it in n }
+        return when {
+            has("ami", "guest", "invité", "invite") -> R.drawable.room_c_guest
+            has("enfant", "kid", "bébé", "bebe", "baby", "nursery", "ado") -> R.drawable.room_c_bed_kids
+            has("chambre", "bedroom", "parent", "master", "maître", "maitre", "dodo") -> R.drawable.room_c_bed
+            has("manger", "dining", "repas") -> R.drawable.room_c_dining
+            has("cuisine", "kitchen", "cuisinette") -> R.drawable.room_c_kitchen
+            has("bureau", "office", "study", "travail") -> R.drawable.room_c_office
+            has("salon", "living", "lounge", "family", "tv", "cinéma", "cinema") -> R.drawable.room_c_sofa
+            has("buanderie", "laundry", "lavage", "lessive") -> R.drawable.room_c_laundry
+            has("bain", "bath", "douche", "shower", "toilette", "toilet", "wc") -> R.drawable.room_c_bath
+            has("garage", "stationnement", "carport") -> R.drawable.room_c_garage
+            has("sous-sol", "sous sol", "basement", "cave", "escalier", "stairs") -> R.drawable.room_c_stairs
+            has("entrée", "entree", "entry", "entrance", "hall", "foyer", "porch", "vestibule", "portique") -> R.drawable.room_c_door
+            has("extérieur", "exterieur", "jardin", "cour", "outdoor", "outside", "garden", "yard", "patio", "terrasse", "balcon") -> R.drawable.room_c_outdoor
+            people.any { it.isNotBlank() && n.trim() == it.lowercase().trim() } -> R.drawable.room_c_bed_kids
+            else -> R.drawable.room_c_home
+        }
+    }
+
+    /** Illustration météo de bande dessinée pour une condition de Home Assistant. */
+    fun weatherArt(state: String, night: Boolean = false): Int = when (state) {
+        "clear-night" -> R.drawable.wx_c_moon
+        "sunny" -> if (night) R.drawable.wx_c_moon else R.drawable.wx_c_sun
+        "partlycloudy" -> if (night) R.drawable.wx_c_partly_night else R.drawable.wx_c_partly
+        "cloudy", "exceptional" -> R.drawable.wx_c_cloud
+        "fog" -> R.drawable.wx_c_fog
+        "rainy", "pouring" -> R.drawable.wx_c_rain
+        "snowy", "snowy-rainy", "hail" -> R.drawable.wx_c_snow
+        "lightning", "lightning-rainy" -> R.drawable.wx_c_storm
+        "windy", "windy-variant" -> R.drawable.wx_c_wind
+        else -> R.drawable.wx_c_cloud
+    }
+
     /** Icône d'une pièce d'après son nom. */
     fun roomIcon(name: String): Int {
         val n = name.lowercase()
@@ -134,6 +174,15 @@ class WeatherCard(ctx: Context) : LinearLayout(ctx) {
     private val days = LinearLayout(ctx).apply { orientation = HORIZONTAL }
     private val dayFmt = SimpleDateFormat("EEE", I18n.locale)
     private val dials = List(3) { DialView(ctx) }
+    /** Bande dessinée : l'illustration du temps (animée doucement) et l'onomatopée (BRRR !, PLIC PLOC !…). */
+    private val comic = Skin.cover
+    private val art = android.widget.ImageView(ctx)
+    private val sound = ctx.bangers(17f, 0xFF16181D.toInt(), "").apply {
+        background = InkDrawable(0xFFFFF3C4.toInt(), 0xFF0B0D14.toInt(), ctx.dpf(2f), 0f, ctx.dpf(3f)); rotation = -4f
+        setPadding(ctx.dp(10), ctx.dp(3), ctx.dp(13), ctx.dp(6)); visibility = View.GONE
+    }
+    private var artKey = 0
+    private var motion: android.animation.ObjectAnimator? = null
     /** Jours de prévision affichés (0 = aucun). */
     var forecastDays = 5
 
@@ -144,12 +193,20 @@ class WeatherCard(ctx: Context) : LinearLayout(ctx) {
         // Bande dessinée : la case a son cartouche, comme l'agenda.
         if (Skin.caption(ctx) != null) addView(ctx.cardTitle(tr("Météo")))
         val top = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        top.addView(emoji, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = ctx.dp(14) })
+        if (comic) {
+            top.addView(art, LayoutParams(ctx.dp(92), ctx.dp(92)).apply { marginEnd = ctx.dp(16) })
+            temp.apply { typeface = Skin.titleFace ?: Skin.bold; textSize = 56f; setTextColor(0xFFFFF3C4.toInt()); setShadowLayer(1f, ctx.dpf(3f), ctx.dpf(3f), 0xFF0B0D14.toInt()); includeFontPadding = false; setPadding(0, 0, ctx.dp(6), ctx.dp(4)) }
+            addOnAttachStateChangeListener(object : OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) { motion?.start() }
+                override fun onViewDetachedFromWindow(v: View) { motion?.cancel() }
+            })
+        } else top.addView(emoji, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = ctx.dp(14) })
         if (Skin.gauges) {
             // Tableau de bord : trois cadrans à aiguille (extérieur, puissance ou vent, humidité), les conditions dessous.
             for (d in dials) top.addView(d, LayoutParams(0, ctx.dp(132), 1f))
             emoji.visibility = View.GONE
-        } else top.addView(LinearLayout(ctx).apply { orientation = VERTICAL; addView(temp); addView(cond) })
+        } else top.addView(LinearLayout(ctx).apply { orientation = VERTICAL; clipChildren = false; addView(temp); addView(cond) })
+        if (comic) top.addView(sound, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = ctx.dp(18) })
         addView(top)
         if (Skin.gauges) addView(cond, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = ctx.dp(6) })
         addView(details, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = ctx.dp(8) })
@@ -162,6 +219,8 @@ class WeatherCard(ctx: Context) : LinearLayout(ctx) {
         val a = e.attrs
         val night = HomeText.nightNow()
         emoji.text = HomeText.emoji(e.state, night)
+        if (comic) setArt(HomeText.weatherArt(e.state, night))
+        if (comic) City.weatherSound(e.state, a.dbl("temperature")).let { s -> sound.text = s?.let { tr(it) }.orEmpty(); sound.visibility = if (s == null) View.GONE else View.VISIBLE }
         temp.text = a.dbl("temperature")?.let { Present.num(Math.round(it).toDouble()) + "°" } ?: "—"
         cond.text = HomeText.condition(e.state, night)
         val parts = ArrayList<String>()
@@ -189,6 +248,22 @@ class WeatherCard(ctx: Context) : LinearLayout(ctx) {
         return kw == null
     }
 
+    /** Illustration et son mouvement, comme dans Home Assistant : le soleil tourne, les nuages dérivent, la pluie sautille. */
+    private fun setArt(res: Int) {
+        if (res == artKey) return
+        artKey = res
+        art.setImageResource(res)
+        motion?.cancel(); art.rotation = 0f; art.translationX = 0f; art.translationY = 0f
+        val d = resources.displayMetrics.density
+        motion = when (res) {
+            R.drawable.wx_c_sun -> android.animation.ObjectAnimator.ofFloat(art, "rotation", 0f, 360f).apply { duration = 30_000; interpolator = android.view.animation.LinearInterpolator() }
+            R.drawable.wx_c_rain, R.drawable.wx_c_snow, R.drawable.wx_c_storm -> android.animation.ObjectAnimator.ofFloat(art, "translationY", 0f, -3 * d).apply { duration = 1_200; repeatMode = android.animation.ValueAnimator.REVERSE }
+            R.drawable.wx_c_moon -> android.animation.ObjectAnimator.ofFloat(art, "alpha", 1f, 0.75f).apply { duration = 4_000; repeatMode = android.animation.ValueAnimator.REVERSE }
+            else -> android.animation.ObjectAnimator.ofFloat(art, "translationX", 0f, -9 * d).apply { duration = 6_000; repeatMode = android.animation.ValueAnimator.REVERSE }
+        }.apply { repeatCount = android.animation.ValueAnimator.INFINITE }
+        if (isAttachedToWindow) motion?.start()
+    }
+
     /** Prévisions quotidiennes renvoyées par weather.get_forecasts. */
     fun updateForecast(list: JSONArray?) {
         days.removeAllViews()
@@ -203,10 +278,17 @@ class WeatherCard(ctx: Context) : LinearLayout(ctx) {
             // prévision peut déjà être celle de demain).
             val isToday = date != null && iso.format(date) == iso.format(Date())
             val dayName = if (isToday) tr("Auj.") else date?.let { dayFmt.format(it).replaceFirstChar { c -> c.uppercase() } } ?: ""
-            col.addView(context.label(13f, Skin.fg(0xB3), text = dayName))
-            col.addView(context.label(22f, Skin.ink, text = HomeText.emoji(f.str("condition"))))
             val hi = f.dbl("temperature")?.let { Present.num(Math.round(it).toDouble()) + "°" } ?: ""
             val lo = f.dbl("templow")?.let { " / " + Present.num(Math.round(it).toDouble()) + "°" } ?: ""
+            if (comic) {
+                // Bande dessinée : jour en lettrage de BD, petite illustration, températures en lettrage.
+                col.addView(context.bangers(15f, if (isToday) 0xFFEDB84A.toInt() else Skin.fg(0xCC), dayName.uppercase(I18n.locale).trimEnd('.')))
+                col.addView(android.widget.ImageView(context).apply { setImageResource(HomeText.weatherArt(f.str("condition"))) }, LayoutParams(context.dp(38), context.dp(38)).apply { topMargin = context.dp(2); bottomMargin = context.dp(2) })
+                col.addView(context.bangers(15f, Skin.ink, hi + lo))
+                days.addView(col, LayoutParams(0, WRAP_CONTENT, 1f)); continue
+            }
+            col.addView(context.label(13f, Skin.fg(0xB3), text = dayName))
+            col.addView(context.label(22f, Skin.ink, text = HomeText.emoji(f.str("condition"))))
             col.addView(context.label(13f, Skin.ink, text = hi + lo))
             days.addView(col, LayoutParams(0, WRAP_CONTENT, 1f))
         }
@@ -245,6 +327,7 @@ class CalendarCard(ctx: Context) : LinearLayout(ctx) {
         if (events.isEmpty()) { rows.addView(context.label(14f, Skin.fg(0xB3), text = tr(if (days == 1) "Rien à l'agenda aujourd'hui" else "Aucun événement ces prochains jours"))); return }
         // Une cloche à côté des événements pour lesquels un rappel est prévu.
         val reminders = Reminders.all(context).map { it.key }.toSet()
+        if (Skin.cover) { comicRows(events.take(lines), reminders); return }
         for (ev in events.take(lines)) {
             val row = LinearLayout(context).apply {
                 orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -257,6 +340,51 @@ class CalendarCard(ctx: Context) : LinearLayout(ctx) {
             row.addView(col, LayoutParams(0, WRAP_CONTENT, 1f))
             row.isClickable = true
             row.setOnClickListener { onEvent?.invoke(ev) }
+            rows.addView(row)
+        }
+    }
+
+    /**
+     * Bande dessinée, comme l'agenda du tableau de bord « Comic Book » : une colonne de date par jour (jour de la semaine,
+     * grand numéro — doré dans une case aujourd'hui —, mois) et chaque événement sur une fiche crème cernée d'encre,
+     * penchée d'un côté puis de l'autre, avec son titre en lettrage de BD et son heure.
+     */
+    private fun comicRows(events: List<Event>, reminders: Set<String>) {
+        val ink = 0xFF0B0D14.toInt(); val dark = 0xFF16181D.toInt()
+        val c = Calendar.getInstance(); val today = Calendar.getInstance()
+        val wd = SimpleDateFormat("EEE", I18n.locale); val mon = SimpleDateFormat("MMM", I18n.locale)
+        var n = 0
+        for ((_, list) in events.groupBy { c.time = it.start; c.get(Calendar.YEAR) * 1000 + c.get(Calendar.DAY_OF_YEAR) }) {
+            val first = list.first().start
+            c.time = first
+            val isToday = c.get(Calendar.YEAR) == today.get(Calendar.YEAR) && c.get(Calendar.DAY_OF_YEAR) == today.get(Calendar.DAY_OF_YEAR)
+            val row = LinearLayout(context).apply { orientation = HORIZONTAL; clipChildren = false; setPadding(0, context.dp(6), 0, context.dp(8)) }
+            val date = LinearLayout(context).apply { orientation = VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+            date.addView(context.bangers(14f, Skin.fg(0xCC), wd.format(first).uppercase(I18n.locale).trimEnd('.')))
+            date.addView(context.bangers(30f, if (isToday) 0xFFEDB84A.toInt() else Skin.ink, c.get(Calendar.DAY_OF_MONTH).toString()).apply {
+                gravity = Gravity.CENTER; minWidth = context.dp(44)
+                if (isToday) { background = InkDrawable(0xFF3A4780.toInt(), ink, context.dpf(2f), context.dpf(4f), context.dpf(2f)); setPadding(context.dp(6), context.dp(4), context.dp(8), context.dp(6)) }
+            }, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = context.dp(2); bottomMargin = context.dp(2) })
+            date.addView(context.bangers(12f, Skin.fg(0xCC), mon.format(first).uppercase(I18n.locale).trimEnd('.')))
+            row.addView(date, LayoutParams(context.dp(60), WRAP_CONTENT).apply { marginEnd = context.dp(12) })
+            val slips = LinearLayout(context).apply { orientation = VERTICAL; clipChildren = false }
+            for (ev in list) {
+                val slip = LinearLayout(context).apply {
+                    orientation = VERTICAL
+                    background = InkDrawable(0xFFFFF3C4.toInt(), ink, context.dpf(2.5f), context.dpf(2f), context.dpf(3f))
+                    rotation = if (n++ % 2 == 0) -0.6f else 0.5f
+                    setPadding(context.dp(12), context.dp(6), context.dp(14), context.dp(8))
+                    isClickable = true; setOnClickListener { onEvent?.invoke(ev) }
+                }
+                val title = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                title.addView(View(context).apply { background = InkDrawable(ev.color or 0xFF000000.toInt(), ink, context.dpf(1.5f), context.dpf(6f), 0f) }, LayoutParams(context.dp(12), context.dp(12)).apply { marginEnd = context.dp(8) })
+                title.addView(context.bangers(17f, dark, ev.title).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; isAllCaps = false })
+                slip.addView(title)
+                val time = (if (ev.allDay) tr("toute la journée") else timeFmt.format(ev.start)) + if (Reminders.keyOf(ev.title, ev.start.time) in reminders) "  ·  🔔 " + tr("rappel") else ""
+                slip.addView(context.label(13f, 0xFF3A3D46.toInt(), text = "🕓 $time").apply { setPadding(0, context.dp(2), 0, 0) })
+                slips.addView(slip, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = context.dp(8); marginEnd = context.dp(4) })
+            }
+            row.addView(slips, LayoutParams(0, WRAP_CONTENT, 1f))
             rows.addView(row)
         }
     }

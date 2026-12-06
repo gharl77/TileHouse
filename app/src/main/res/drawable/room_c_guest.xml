@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icône de pièce en couleur (bande dessinée), dessinée pour TileHouse. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+    <path android:pathData="M9.5,8h29.0a2.5,2.5 0 0 1 2.5,2.5v27.0a2.5,2.5 0 0 1 -2.5,2.5h-29.0a2.5,2.5 0 0 1 -2.5,-2.5v-27.0a2.5,2.5 0 0 1 2.5,-2.5z" android:fillColor="#FFEDB84A" android:strokeColor="#FF0B0D14" android:strokeWidth="1.6" android:strokeLineJoin="round" android:strokeLineCap="round" />
+    <path android:pathData="M11.5,11h25.0a1.5,1.5 0 0 1 1.5,1.5v5.0a1.5,1.5 0 0 1 -1.5,1.5h-25.0a1.5,1.5 0 0 1 -1.5,-1.5v-5.0a1.5,1.5 0 0 1 1.5,-1.5z" android:fillColor="#FFFFF3C4" android:strokeColor="#FF0B0D14" android:strokeWidth="1.4" android:strokeLineJoin="round" android:strokeLineCap="round" />
+    <path android:pathData="M11.5,21h25.0a1.5,1.5 0 0 1 1.5,1.5v5.0a1.5,1.5 0 0 1 -1.5,1.5h-25.0a1.5,1.5 0 0 1 -1.5,-1.5v-5.0a1.5,1.5 0 0 1 1.5,-1.5z" android:fillColor="#FFFFF3C4" android:strokeColor="#FF0B0D14" android:strokeWidth="1.4" android:strokeLineJoin="round" android:strokeLineCap="round" />
+    <path android:pathData="M11.5,31h25.0a1.5,1.5 0 0 1 1.5,1.5v4.0a1.5,1.5 0 0 1 -1.5,1.5h-25.0a1.5,1.5 0 0 1 -1.5,-1.5v-4.0a1.5,1.5 0 0 1 1.5,-1.5z" android:fillColor="#FFFFF3C4" android:strokeColor="#FF0B0D14" android:strokeWidth="1.4" android:strokeLineJoin="round" android:strokeLineCap="round" />
+    <path android:pathData="M21,15h6M21,25h6M21,34.5h6" android:strokeColor="#FF8A5A2B" android:strokeWidth="2" android:strokeLineJoin="round" android:strokeLineCap="round" />
+    <path android:pathData="M9,40h4v3h-4z" android:fillColor="#FF2A2F45" android:strokeColor="#FF0B0D14" android:strokeWidth="1.2" android:strokeLineJoin="round" android:strokeLineCap="round" />
+    <path android:pathData="M35,40h4v3h-4z" android:fillColor="#FF2A2F45" android:strokeColor="#FF0B0D14" android:strokeWidth="1.2" android:strokeLineJoin="round" android:strokeLineCap="round" />
+</vector>

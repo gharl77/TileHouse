@@ -75,7 +75,7 @@ object Scores {
 class ScoresButton(ctx: Context) : ImageView(ctx) {
     init {
         setImageResource(R.drawable.ic_trophy)
-        setPadding(ctx.dp(6), ctx.dp(5), ctx.dp(6), ctx.dp(5))
+        setPadding(ctx.dp(6), ctx.dp(6), ctx.dp(6), ctx.dp(6))
         isClickable = true
         contentDescription = tr("Pointage")
         visibility = View.GONE
@@ -83,7 +83,7 @@ class ScoresButton(ctx: Context) : ImageView(ctx) {
 
     fun set(games: List<Scores.Game>) {
         visibility = if (games.isEmpty()) View.GONE else View.VISIBLE
-        styleHeaderButton(this, this, games.any { it.live })
+        styleHeaderButton(this, this, games.any { it.live }, "scores")
     }
 }
 
@@ -93,6 +93,7 @@ internal fun MainActivity.updateScoresButton() = scoresButton.set(activeGames())
 
 /** Bloc d'un match : les deux logos, le pointage entre les deux, où en est le match. [big] pour la fenêtre, petit pour l'écran de veille. */
 internal fun Context.scoreView(g: Scores.Game, big: Boolean, ink: Int = Skin.ink, mute: Int = Skin.fg(0xB3)): View {
+    if (Skin.cover) return comicScore(g, big)
     val logo = dp(if (big) 120 else 44)
     val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     fun side(s: Scores.Side): View {
@@ -115,6 +116,49 @@ internal fun Context.scoreView(g: Scores.Game, big: Boolean, ink: Int = Skin.ink
     return row
 }
 
+/**
+ * Match en bande dessinée, comme la carte du tableau de bord « Comic Book » : pointage en gros chiffres crème cernés
+ * d'encre, noms d'équipe en lettrage de BD, état du match dans un cartouche crème penché, et l'autocollant rouge
+ * « Match en cours ! » pendant le match.
+ */
+private fun Context.comicScore(g: Scores.Game, big: Boolean): View {
+    val ink = 0xFF0B0D14.toInt()
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; clipChildren = false; clipToPadding = false }
+    if (g.live) box.addView(bangers(if (big) 18f else 14f, 0xFFFFFFFF.toInt(), tr("Match en cours !")).apply {
+        background = InkDrawable(0xFFC41230.toInt(), ink, dpf(2.5f), 0f, dpf(3f)); rotation = -2f
+        setPadding(dp(12), dp(3), dp(15), dp(6))
+    }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { bottomMargin = dp(if (big) 14 else 8) })
+    val logo = dp(if (big) 110 else 46)
+    val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+    fun side(s: Scores.Side): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+        val img = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+        Covers.logo(s.logo) { bmp -> if (bmp != null) img.setImageBitmap(bmp) }
+        addView(img, LinearLayout.LayoutParams(logo, logo))
+        addView(bangers(if (big) 20f else 14f, Skin.ink, if (big) s.name.ifEmpty { s.abbr } else s.abbr).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0); maxLines = 1 })
+        if (big) layoutParams = LinearLayout.LayoutParams(dp(190), WRAP_CONTENT)
+    }
+    row.addView(side(g.away))
+    val mid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; clipChildren = false }
+    val pre = g.state == "PRE"
+    mid.addView(bangers(if (big) 76f else 40f, 0xFFFFF3C4.toInt(), if (pre) "VS" else Scores.score(g)).apply {
+        gravity = Gravity.CENTER; setShadowLayer(1f, dpf(3f), dpf(3f), ink); setPadding(dp(4), 0, dp(8), dp(4))
+    })
+    mid.addView(bangers(if (big) 17f else 13f, 0xFF16181D.toInt(), Scores.status(g)).apply {
+        background = InkDrawable(0xFFFFF3C4.toInt(), ink, dpf(2f), 0f, dpf(2f)); rotation = -1f
+        setPadding(dp(10), dp(2), dp(12), dp(4)); maxLines = 1
+    }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+    row.addView(mid, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(if (big) 22 else 12); marginEnd = dp(if (big) 22 else 12) })
+    row.addView(side(g.home))
+    box.addView(row)
+    // Le dernier jeu, dans une bulle blanche.
+    if (big && g.live && g.lastPlay.isNotEmpty()) box.addView(label(15f, 0xFF16181D.toInt(), text = g.lastPlay).apply {
+        background = BubbleDrawable(0xFFFFFFFF.toInt(), ink, dpf(2f), dpf(14f), 0f); setPadding(dp(14), dp(6), dp(14), dp(8))
+        maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = dp(560); gravity = Gravity.CENTER
+    }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(14) })
+    return box
+}
+
 /** Fenêtre du pointage : un bloc par match suivi. Toucher referme. */
 internal fun MainActivity.showScores() {
     val games = activeGames()
@@ -131,7 +175,7 @@ internal fun MainActivity.showScores() {
         if (i > 0) box.addView(View(this).apply { setBackgroundColor(Skin.line) }, LinearLayout.LayoutParams(MATCH_PARENT, 1).apply { topMargin = dp(20); bottomMargin = dp(20) })
         if (g.league.isNotEmpty()) box.addView(label(14f, Skin.fg(0x99), text = g.league).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(8)) })
         box.addView(scoreView(g, big = true))
-        if (g.live && g.lastPlay.isNotEmpty()) box.addView(label(15f, Skin.fg(0xB3), text = g.lastPlay).apply {
+        if (g.live && g.lastPlay.isNotEmpty() && !Skin.cover) box.addView(label(15f, Skin.fg(0xB3), text = g.lastPlay).apply {
             gravity = Gravity.CENTER; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = dp(560); setPadding(0, dp(12), 0, 0)
         })
     }

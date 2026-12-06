@@ -390,6 +390,7 @@ internal fun MainActivity.showPriorityHome() {
     clearContent()
     backBtn.visibility = View.GONE
     subtitleView.visibility = View.VISIBLE
+    addCover()
     // Zone « À voir maintenant » et pastilles discrètes : remplies par updateHomeHeader, à chaque changement d'état.
     attentionBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }.also { content.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
     infoLine = FlowLayout(this).apply { maxRows = 2 }.also { content.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12); bottomMargin = dp(8) }) }
@@ -790,6 +791,7 @@ internal fun MainActivity.addCameraCards(ids: List<String>) {
     for (re in list) {
         val v = CameraTileView(this)
         v.name = Present.displayName(re, app.ha.states[re.id], "")
+        v.caption = meanwhile(re.id)
         v.setOnClickListener { openLive(re, HOME_SHELF) }
         grid.addView(v)
         cameraTiles.add(re.id, v)

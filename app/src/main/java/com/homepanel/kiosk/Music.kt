@@ -161,7 +161,7 @@ object Music {
 class MusicButton(ctx: Context) : ImageView(ctx) {
     init {
         setImageResource(R.drawable.ic_music)
-        setPadding(ctx.dp(6), ctx.dp(5), ctx.dp(6), ctx.dp(5))
+        setPadding(ctx.dp(6), ctx.dp(6), ctx.dp(6), ctx.dp(6))
         isClickable = true
         contentDescription = tr("Musique")
         visibility = View.GONE
@@ -170,7 +170,7 @@ class MusicButton(ctx: Context) : ImageView(ctx) {
 
     fun set(visible: Boolean, playing: Boolean) {
         visibility = if (visible) View.VISIBLE else View.GONE
-        styleHeaderButton(this, this, playing)
+        styleHeaderButton(this, this, playing, "music")
     }
 }
 
@@ -586,7 +586,7 @@ class MusicPanel(private val act: MainActivity) : FrameLayout(act) {
         }
         val can = cur != null && Music.active(ha.states[cur]) && Music.transferTargets(cur, cfg.musicPlayers, ha.states).isNotEmpty()
         transferBtn.text = if (transferring) tr("Annuler") else tr("Transférer")
-        transferBtn.background = roundRect(if (transferring) Skin.accent else Skin.fg(0x24), act.dpf(18))
+        transferBtn.background = act.box(if (transferring) Skin.accent else Skin.fg(0x24), act.dpf(18))
         transferBtn.setTextColor(if (transferring) Skin.onPrimary else Skin.ink)
         transferBtn.alpha = if (can || transferring) 1f else 0.35f
         transferBtn.isEnabled = can || transferring
@@ -725,7 +725,7 @@ class MusicPanel(private val act: MainActivity) : FrameLayout(act) {
             scaleType = ImageView.ScaleType.CENTER
             setImageResource(if (item.type == "radio") R.drawable.ic_speaker else R.drawable.ic_music)
             imageTintList = android.content.res.ColorStateList.valueOf(Skin.fg(0x73))
-            background = roundRect(Skin.fg(0x14), act.dpf(14))
+            background = act.box(Skin.fg(0x14), act.dpf(14))
             clipToOutline = true
         }
         box.addView(img, LinearLayout.LayoutParams(side, side))
@@ -835,7 +835,7 @@ class MusicPanel(private val act: MainActivity) : FrameLayout(act) {
         val row = LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(act.dp(14), act.dp(11), act.dp(14), act.dp(11))
-            background = roundRect(if (playing) Skin.fg(0x1F) else Skin.fg(0x0A), act.dpf(12))
+            background = act.box(if (playing) Skin.fg(0x1F) else Skin.fg(0x0A), act.dpf(12))
             isClickable = true
         }
         row.addView(act.label(14f, if (playing) Skin.accent else Skin.fg(0x99), playing, (index + 1).toString()), LinearLayout.LayoutParams(act.dp(44), WRAP_CONTENT))
@@ -864,8 +864,7 @@ class MusicPanel(private val act: MainActivity) : FrameLayout(act) {
 
     private fun mode(btn: ImageView, icon: Int, on: Boolean) {
         btn.setImageResource(icon)
-        btn.background = oval(if (on) Skin.accent else Skin.fg(0x14))
-        btn.imageTintList = android.content.res.ColorStateList.valueOf(if (on) Skin.onPrimary else Skin.fg(0xB3))
+        styleRound(btn, if (on) Skin.accent else Skin.fg(0x14), if (on) Skin.onPrimary else Skin.fg(0xB3))
     }
 
     /** « À suivre » : Home Assistant ne donne que le titre suivant et la position dans la file, pas la file entière. */

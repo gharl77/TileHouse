@@ -24,7 +24,9 @@ import kotlin.random.Random
  *  - "clock"  : l'heure (sans secondes) et la date, puis une rangée de panneaux aérés — météo, pointage des matchs
  *               suivis, ce qui joue —, le tout déplacé un peu chaque minute (anti-marquage) ;
  *  - "radar"  : balayage radar, heure, météo et voyants de la maison ([RadarView]) ;
- *  - "photos" : cadre photo (album Immich…) avec les mêmes éléments en plus petit dans un coin.
+ *  - "photos" : cadre photo (album Immich…) avec les mêmes éléments en plus petit dans un coin ;
+ *  - "city"   : la ville la nuit, en bande dessinée ([CityView]) : les mêmes éléments que "clock", en cases encrées,
+ *               au-dessus d'une ville dont les fenêtres s'allument avec les lumières de la maison.
  */
 class DimScreen(ctx: Context) : FrameLayout(ctx) {
     private val photoA = photoView(ctx)
@@ -35,6 +37,8 @@ class DimScreen(ctx: Context) : FrameLayout(ctx) {
     }
     private val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
     private val radar = RadarView(ctx).apply { visibility = View.GONE }
+    private val city = CityView(ctx).apply { visibility = View.GONE }
+    private val bangers: android.graphics.Typeface? = try { ctx.resources.getFont(R.font.bangers) } catch (_: Throwable) { null }
     private val time = ctx.label(150f, WHITE).apply {
         typeface = Skin.clockFace
         includeFontPadding = false
@@ -68,6 +72,7 @@ class DimScreen(ctx: Context) : FrameLayout(ctx) {
         visibility = View.GONE
         addView(photoA, LayoutParams(MATCH_PARENT, MATCH_PARENT))
         addView(photoB, LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        addView(city, LayoutParams(MATCH_PARENT, MATCH_PARENT))
         addView(shade, LayoutParams(MATCH_PARENT, ctx.dp(340), Gravity.BOTTOM))
         for (v in listOf(time, date)) {
             v.gravity = Gravity.CENTER
@@ -115,10 +120,12 @@ class DimScreen(ctx: Context) : FrameLayout(ctx) {
             radar.set(t, date.text.toString(), sky, Radar.scan(app.config.rooms, app.ha.states, app.config.summaryHidden.toSet(), app.config.summaryShown.toSet(), app.config.normalOn.toSet(), app.ha.reachable), Radar.extras(games, now0))
             return
         }
+        if (style == "city") city.lit = City.lightsOn(App.instance.config.rooms, App.instance.ha.states)
         updateCards(weatherState, games)
         // Horloge seule : léger déplacement à chaque nouvelle minute (anti-marquage), sans jamais sortir de l'écran.
-        if (style == "clock" && t != lastMinute) {
+        if ((style == "clock" || style == "city") && t != lastMinute) {
             lastMinute = t
+            if (style == "city") city.nudge()
             val r = Random.Default
             val freeX = ((width - box.width) / 2f - context.dp(24)).coerceIn(0f, width * 0.05f)
             val freeY = ((height - box.height) / 2f - context.dp(24)).coerceIn(0f, height * 0.06f)
@@ -130,7 +137,8 @@ class DimScreen(ctx: Context) : FrameLayout(ctx) {
     /** Panneau translucide aux coins arrondis : même forme pour la météo, le pointage et ce qui joue. */
     private fun panel(k: Float) = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-        background = GradientDrawable().apply { setColor(0x14FFFFFF); cornerRadius = context.dpf(26 * k); setStroke(context.dp(1), 0x26FFFFFF) }
+        background = if (style == "city") InkDrawable(0xFF28325A.toInt(), INK, context.dpf(3f), context.dpf(6f), context.dpf(6f))
+            else GradientDrawable().apply { setColor(0x14FFFFFF); cornerRadius = context.dpf(26 * k); setStroke(context.dp(1), 0x26FFFFFF) }
         setPadding(context.dp(24 * k), context.dp(18 * k), context.dp(24 * k), context.dp(18 * k))
         minimumHeight = context.dp(112 * k)
     }
@@ -153,9 +161,14 @@ class DimScreen(ctx: Context) : FrameLayout(ctx) {
         fun add(v: View) = cards.addView(v, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT).apply { if (cards.childCount > 0) marginStart = gap })
 
         if (weather != null) add(panel(k).apply {
-            addView(context.label(42f * k, WHITE, text = HomeText.emoji(weather.state, night)))
+            if (style == "city") addView(ImageView(context).apply { setImageResource(HomeText.weatherArt(weather.state, night)) }, LinearLayout.LayoutParams(context.dp(76), context.dp(76)))
+            else addView(context.label(42f * k, WHITE, text = HomeText.emoji(weather.state, night)))
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
+                // Ville la nuit : la météo dit son onomatopée (BRRR !, PLIC PLOC !…).
+                if (style == "city") City.weatherSound(weather.state, weather.attrs.dbl("temperature"))?.let { s ->
+                    addView(context.label(24f, GOLD, text = tr(s)).apply { typeface = bangers; rotation = -4f; letterSpacing = 0.04f })
+                }
                 weather.attrs.dbl("temperature")?.let { addView(context.label(38f * k, WHITE, text = Present.num(it) + "°").apply { typeface = Skin.light; includeFontPadding = false }) }
                 addView(context.label(16f * k, SOFT, text = HomeText.condition(weather.state, night)))
             }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = context.dp(16 * k) })
@@ -218,16 +231,31 @@ class DimScreen(ctx: Context) : FrameLayout(ctx) {
         style = s
         val photos = s == "photos"
         val big = !photos
-        time.textSize = if (big) 150f else 76f
-        date.textSize = if (big) 26f else 20f
+        val comic = s == "city"
+        city.visibility = if (comic) View.VISIBLE else View.GONE
+        time.textSize = if (comic) 116f else if (big) 150f else 76f
+        date.textSize = if (comic) 24f else if (big) 26f else 20f
+        // Ville la nuit : l'heure dans un cartouche doré penché, la date dans un cartouche crème, en lettrage de BD.
+        if (comic) {
+            time.typeface = bangers ?: Skin.clockFace; time.setTextColor(INK_TEXT); time.setShadowLayer(0f, 0f, 0f, 0)
+            time.background = InkDrawable(GOLD, INK, context.dpf(4f), 0f, context.dpf(7f)); time.rotation = -2f
+            time.setPadding(context.dp(34), context.dp(4), context.dp(40), context.dp(10))
+            date.typeface = bangers ?: date.typeface; date.setTextColor(INK_TEXT); date.setShadowLayer(0f, 0f, 0f, 0)
+            date.background = InkDrawable(0xFFFFF3C4.toInt(), INK, context.dpf(3f), 0f, context.dpf(4f)); date.rotation = 1f
+            date.setPadding(context.dp(16), context.dp(4), context.dp(20), context.dp(8))
+        } else {
+            time.typeface = Skin.clockFace; time.setTextColor(WHITE); time.setShadowLayer(12f, 0f, 0f, 0xCC000000.toInt()); time.background = null; time.rotation = 0f; time.setPadding(0, 0, 0, 0)
+            date.typeface = Skin.regular ?: android.graphics.Typeface.DEFAULT; date.setTextColor(SOFT); date.setShadowLayer(12f, 0f, 0f, 0xCC000000.toInt()); date.background = null; date.rotation = 0f; date.setPadding(0, 0, 0, 0)
+        }
         box.gravity = if (big) Gravity.CENTER_HORIZONTAL else Gravity.START
         for (i in 0 until box.childCount) (box.getChildAt(i).layoutParams as LinearLayout.LayoutParams).apply {
             gravity = if (big) Gravity.CENTER_HORIZONTAL else Gravity.START
             // De l'air entre l'heure, la date et les panneaux.
             topMargin = when (box.getChildAt(i)) { date -> context.dp(if (big) 6 else 2); cards -> context.dp(if (big) 44 else 20); else -> 0 }
         }
-        box.layoutParams = LayoutParams(WRAP_CONTENT, WRAP_CONTENT, if (big) Gravity.CENTER else Gravity.BOTTOM or Gravity.START).apply {
+        box.layoutParams = LayoutParams(WRAP_CONTENT, WRAP_CONTENT, if (comic) Gravity.TOP or Gravity.CENTER_HORIZONTAL else if (big) Gravity.CENTER else Gravity.BOTTOM or Gravity.START).apply {
             if (!big) setMargins(context.dp(40), 0, 0, context.dp(36))
+            if (comic) topMargin = context.dp(36)
         }
         box.translationX = 0f; box.translationY = 0f; lastMinute = ""
         cardsKey = ""
@@ -283,5 +311,8 @@ class DimScreen(ctx: Context) : FrameLayout(ctx) {
         const val WHITE = 0xF0FFFFFF.toInt()
         const val SOFT = 0xB3FFFFFF.toInt()
         const val FAINT = 0x80FFFFFF.toInt()
+        const val INK = 0xFF0B0D14.toInt()
+        const val INK_TEXT = 0xFF16181D.toInt()
+        const val GOLD = 0xFFEDB84A.toInt()
     }
 }

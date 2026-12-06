@@ -24,6 +24,8 @@ button.primary{background:#f2f2f7;color:#1c1c1e;border-color:transparent;font-we
 button.danger{color:#ff8a80}
 button.mini{padding:3px 9px;font-size:13px;border-radius:8px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.avatar{width:40px;height:40px;border-radius:50%;object-fit:cover;display:inline-flex;align-items:center;justify-content:center;background:#EDB84A;color:#16181d;font-weight:700;border:2px solid #0b0d14;flex:none}
+.avatar-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
 .badge{display:inline-block;padding:3px 12px;border-radius:99px;font-size:13px;background:var(--card2)}
 .badge.ok{background:rgba(52,199,89,.2);color:#7ee8a6}
 .badge.bad{background:rgba(255,69,58,.2);color:#ff9a90}
@@ -504,6 +506,12 @@ details.more>p{margin:6px 0 0}
     <details class="more"><summary>En savoir plus</summary><p class="muted">Noms affichés sous la salutation. Cochez les personnes de Home Assistant (app compagnon) ou vos capteurs de présence par personne : un capteur compte « à la maison » tant que son état n'est pas une absence (not_home, away…).</p></details>
     <h3 class="sub">Personnes et capteurs</h3>
     <div id="personList" class="muted">Connexion requise…</div>
+    <div id="photoPeople" hidden>
+      <label class="f">Photos des avatars</label>
+      <p class="muted">Avec la skin Bande dessinée, l'accueil montre une photo par personne : en couleur quand elle est là, grisée quand elle est sortie. Automatique : la photo de la personne dans Home Assistant (celle du même prénom pour un capteur de présence). Vous pouvez choisir une autre personne ou envoyer une image, gardée seulement sur la tablette.</p>
+      <div id="photoPeopleList"></div>
+      <input type="file" id="avatarFile" accept="image/*" hidden>
+    </div>
   </section>
   <h3 class="group">Messages</h3>
   <section class="card">
@@ -635,6 +643,11 @@ details.more>p{margin:6px 0 0}
     <div id="sectionList"></div>
   </section>
   <section class="card">
+    <h2>Boutons du haut</h2>
+    <p class="muted">Les outils à côté de l'heure. Retirer un bouton retire aussi sa carte ou son aperçu sur l'accueil. Sans la cloche, les notifications s'affichent toujours quand elles arrivent.</p>
+    <div id="toolList"></div>
+  </section>
+  <section class="card">
     <h2>Pièces et horloge</h2>
     <label class="check"><input type="checkbox" id="group"> Regrouper les appareils par catégorie (Lumières, Climat…)</label>
     <label class="check"><input type="checkbox" id="clock"> Afficher l'heure et la date</label>
@@ -709,7 +722,7 @@ details.more>p{margin:6px 0 0}
     <h2>Écran de veille</h2>
     <div class="set">
       <label class="f" for="dimStyle">Affichage pendant la veille</label>
-      <select id="dimStyle"><option value="clock">Heure et météo</option><option value="radar">Radar</option><option value="photos">Cadre photo</option><option value="black">Écran noir</option></select>
+      <select id="dimStyle"><option value="clock">Heure et météo</option><option value="city">Ville la nuit (BD)</option><option value="radar">Radar</option><option value="photos">Cadre photo</option><option value="black">Écran noir</option></select>
     </div>
     <div id="photoRow">
       <div class="row">
@@ -2099,7 +2112,56 @@ function renderPresence(ex, selected) {
     ...(others || []).map(x => ({id: x.id, name: x.name, note: x.id}))];
   tokens($("personList"), all, selected, next => { saveSettings({persons: next}); renderPresence(ex, next); },
     {offline: !persons && !others, placeholder: t("Ajouter une personne ou un capteur"), empty: t("Personne n'est sélectionné."), preview: 7});
+  renderPeoplePhotos(ex, selected || []);
 }
+
+// Photos des avatars de la couverture (bande dessinée) : automatique, la photo d'une autre personne, ou une image envoyée.
+let avatarFor = null, avatarEx = null;
+async function renderPeoplePhotos(ex, selected) {
+  avatarEx = ex;
+  const box = $("photoPeopleList");
+  $("photoPeople").hidden = !selected.length;
+  const photos = (S.home && S.home.personPhotos) || {};
+  const people = ex.person || [];
+  const all = [...people, ...(ex.presence || [])];
+  let prev = {};
+  try { prev = await api("POST", "/api/avatar/preview", {ids: selected}); } catch (e) { /* aperçus facultatifs */ }
+  box.textContent = "";
+  for (const id of selected) {
+    const name = (all.find(x => x.id === id) || {name: id}).name;
+    const face = prev[id] ? el("img", {src: prev[id], alt: "", class: "avatar"}) : el("span", {class: "avatar", textContent: (name.match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase()});
+    const sel = el("select", {"aria-label": t("Photo de l'avatar") + " · " + name});
+    sel.append(el("option", {value: "", textContent: t("Automatique")}));
+    for (const p of people) sel.append(el("option", {value: p.id, textContent: t("Photo de") + " " + p.name}));
+    if (photos[id] === "upload") sel.append(el("option", {value: "upload", textContent: t("Image envoyée")}));
+    sel.value = photos[id] || "";
+    sel.onchange = async () => {
+      const next = {...((S.home && S.home.personPhotos) || {})};
+      if (sel.value) next[id] = sel.value; else delete next[id];
+      if (await saveSettings({personPhotos: next})) renderPeoplePhotos(ex, selected);
+    };
+    const pick = el("button", {type: "button", textContent: t("Envoyer une image"), onclick: () => { avatarFor = id; $("avatarFile").click(); }});
+    const drop = prev[id] ? el("button", {type: "button", textContent: t("Retirer l'image"), onclick: async () => {
+      try { S = await api("POST", "/api/avatar/delete", {id}); renderPeoplePhotos(ex, selected); flash(t("✓ Enregistré sur la tablette")); } catch (e) { if (e.message !== "pin") alert(e.message); }
+    }}) : null;
+    box.append(el("div", {class: "avatar-row"}, face, el("strong", {textContent: name}), sel, pick, drop));
+  }
+}
+$("avatarFile").onchange = async () => {
+  const f = $("avatarFile").files[0], id = avatarFor;
+  $("avatarFile").value = "";
+  if (!f || !id) return;
+  if (f.size > 25000000) { alert(t("Cette image est trop grosse (25 Mo au plus).")); return; }
+  try {
+    const headers = {"Content-Type": f.type || "image/jpeg", "X-Entity": encodeURIComponent(id)};
+    if (PIN) headers["X-Pin"] = PIN;
+    const res = await fetch("/api/avatar/upload", {method: "POST", headers, body: f});
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error || res.status);
+    S = j; flash(t("✓ Photo enregistrée"));
+    renderPeoplePhotos(avatarEx, S.home ? S.home.persons : []);
+  } catch (e) { alert(e.message); }
+};
 
 // Options d'une liste déroulante : ce que Home Assistant propose, plus le choix actuel s'il n'y figure pas
 // (entité renommée, Home Assistant en démarrage), pour que le réglage ne paraisse jamais vide.
@@ -2356,13 +2418,17 @@ function renderSettings() {
   w.disabled = !!st.theme;
   $("dim").value = String(st.dim);
   {
-    const names = [["trackers", t("Appareils suivis")], ["birthdays", t("Anniversaires")], ["notes", t("Messages pour la famille")], ["weather", t("Météo")], ["agenda", t("Agenda")], ["shortcuts", t("Raccourcis")], ["favorites", t("Favoris de l'accueil")], ["previews", t("Aperçus des outils")], ["cameras", t("Caméras de l'accueil")], ["energy", t("Électricité")], ["scores", t("Pointage")],
-      ["timers", t("Minuteries")], ["lists", t("Listes d'épicerie et de tâches")], ["music", t("Musique")], ["morning", t("Ce matin")]];
+    const names = [["trackers", t("Appareils suivis")], ["birthdays", t("Anniversaires")], ["notes", t("Messages pour la famille")], ["weather", t("Météo")], ["agenda", t("Agenda")], ["shortcuts", t("Raccourcis")], ["favorites", t("Favoris de l'accueil")], ["previews", t("Aperçus des outils")], ["cameras", t("Caméras de l'accueil")], ["energy", t("Électricité")]];
+    const tools = [["scores", t("Pointage")], ["timers", t("Minuteries")], ["lists", t("Listes d'épicerie et de tâches")], ["music", t("Musique")], ["morning", t("Ce matin")], ["bell", t("Notifications")]];
     let hid = st.hiddenSections || [];
-    const draw = () => pills($("sectionList"), names.map(([id, name]) => ({id, name})), it => !hid.includes(it.id), (it, on) => {
+    const toggle = (it, on) => {
       hid = on ? hid.filter(x => x !== it.id) : [...new Set([...hid, it.id])];
       S.settings.hiddenSections = hid; saveSettings({hiddenSections: hid}); draw();
-    });
+    };
+    const draw = () => {
+      pills($("sectionList"), names.map(([id, name]) => ({id, name})), it => !hid.includes(it.id), toggle);
+      pills($("toolList"), tools.map(([id, name]) => ({id, name})), it => !hid.includes(it.id), toggle);
+    };
     draw();
   }
   $("group").checked = st.group;

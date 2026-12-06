@@ -84,6 +84,8 @@ object Demo {
 
     const val WEATHER = "weather.home"
     val CALENDARS = listOf("calendar.family", "calendar.school", "calendar.holidays")
+    /** Nom de la maison fictive (titre de la couverture en bande dessinée). */
+    const val HOUSE = "Les Érables"
     val PERSONS = listOf("person.alex", "person.sam", "person.jordan", "sensor.riley_presence")
 
     fun rooms(): MutableList<Room> = AREAS.map { a ->

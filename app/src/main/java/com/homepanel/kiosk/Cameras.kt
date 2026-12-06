@@ -83,12 +83,13 @@ class Snapshots(private val app: App) {
         if (entityId.startsWith("image.") && !app.ha.demo) fetch("/api/image_proxy/$entityId", targetWidth, cb) else load(entityId, targetWidth, cb)
     }
 
-    private fun fetch(path: String, targetWidth: Int, cb: (Bitmap?) -> Unit) {
+    /** Image servie par Home Assistant (chemin relatif, jeton ajouté) : caméra, entité image, photo de profil. */
+    fun fetch(path: String, targetWidth: Int, cb: (Bitmap?) -> Unit) {
         val cfg = app.config
         if (!cfg.isConfigured) { cb(null); return }
         val req = try {
             Request.Builder()
-                .url(cfg.url.trimEnd('/') + path + "?t=" + System.currentTimeMillis())
+                .url(cfg.url.trimEnd('/') + path + (if ('?' in path) "&" else "?") + "t=" + System.currentTimeMillis())
                 .header("Authorization", "Bearer ${cfg.token}")
                 .build()
         } catch (_: IllegalArgumentException) { cb(null); return }
@@ -161,6 +162,12 @@ class Snapshots(private val app: App) {
 class CameraTileView(ctx: Context) : View(ctx) {
     var name = ""
         set(v) { field = v; invalidate() }
+    /** Bande dessinée : cartouche crème en haut à gauche (« Pendant ce temps… au salon »), ou null. */
+    var caption: String? = null
+        set(v) { field = v; invalidate() }
+    private val capPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val tag = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val frame = Paint(Paint.ANTI_ALIAS_FLAG)
     private var bitmap: Bitmap? = null
     private var loadedAt = 0L
     /** Moment du chargement de l'image, à l'horloge murale (pour [describe]). */
@@ -197,13 +204,23 @@ class CameraTileView(ctx: Context) : View(ctx) {
         if (old != null && old !== b) old.recycle()
     }
 
+    /** Bande dessinée : l'image est une case, dans une marge crème cernée d'encre, avec l'ombre franche des cases. */
+    private val framed get() = Skin.cover
+    private val area = RectF()
+    private fun imageArea(): RectF {
+        val d = resources.displayMetrics.density
+        if (framed) { val sh = 6 * d; val mg = 6 * d; area.set(mg, mg, width - sh - mg, height - sh - mg) } else area.set(0f, 0f, width.toFloat(), height.toFloat())
+        return area
+    }
+
     private fun updateMatrix() {
         val b = bitmap ?: return
         if (width == 0 || height == 0) return
-        // Recadrage centré (centerCrop)
-        val s = max(width.toFloat() / b.width, height.toFloat() / b.height)
+        // Recadrage centré (centerCrop) dans la zone de l'image
+        val r = imageArea()
+        val s = max(r.width() / b.width, r.height() / b.height)
         m.setScale(s, s)
-        m.postTranslate((width - b.width * s) / 2f, (height - b.height * s) / 2f)
+        m.postTranslate(r.left + (r.width() - b.width * s) / 2f, r.top + (r.height() - b.height * s) / 2f)
         paint.shader?.setLocalMatrix(m)
     }
 
@@ -224,6 +241,7 @@ class CameraTileView(ctx: Context) : View(ctx) {
     }
 
     override fun onDraw(c: Canvas) {
+        if (framed) { drawFramed(c); return }
         rect.set(0f, 0f, width.toFloat(), height.toFloat())
         if (bitmap != null) c.drawRoundRect(rect, radius, radius, paint)
         else {
@@ -246,8 +264,66 @@ class CameraTileView(ctx: Context) : View(ctx) {
         c.drawRoundRect(bx, by, bx + lw + pad * 2, height - pad, context.dpf(10), context.dpf(10), labelBg)
         c.drawText(label, bx + pad, by + pad * 0.6f - text.ascent(), text)
         if (age.isNotEmpty()) c.drawText(age, bx + pad, by + pad * 0.6f - text.ascent() + text.descent() - small.ascent(), small)
+        drawCaption(c)
+    }
+
+    /**
+     * Bande dessinée, comme les caméras du tableau de bord « Comic Book » : l'image cernée de 3 dp d'encre dans une marge
+     * crème, l'ombre d'encre décalée en bas à droite, le cartouche « Pendant ce temps… » en haut à gauche et une
+     * étiquette blanche « nom · il y a 3 min » en bas à droite (rouge quand quelque chose ne va pas).
+     */
+    private fun drawFramed(c: Canvas) {
+        val d = resources.displayMetrics.density
+        val r = imageArea(); val sh = 6 * d
+        frame.style = Paint.Style.FILL
+        frame.color = INK; c.drawRect(sh, sh, width.toFloat(), height.toFloat(), frame)
+        frame.color = CREAM_EDGE; c.drawRect(0f, 0f, width - sh, height - sh, frame)
+        if (bitmap != null) c.drawRect(r, paint)
+        else {
+            frame.color = 0xFF2A2F45.toInt(); c.drawRect(r, frame)
+            icon?.let {
+                val s = context.dp(40)
+                val l = (r.centerX() - s / 2f).toInt(); val t = (r.centerY() - s / 2f).toInt()
+                it.setBounds(l, t, l + s, t + s); it.draw(c)
+            }
+        }
+        frame.style = Paint.Style.STROKE; frame.strokeWidth = 3 * d; frame.color = INK
+        c.drawRect(r.left, r.top, r.right, r.bottom, frame)
+        // Étiquette blanche en bas à droite
+        val told = describe?.invoke(this)
+        val age = told?.first ?: if (loadedAt == 0L) "" else CameraHealth.ago(SystemClock.elapsedRealtime() - loadedAt)
+        tag.typeface = Skin.titleFace ?: Skin.bold; tag.textSize = 14 * d; tag.letterSpacing = 0.04f
+        val full = listOf(name, age).filter { it.isNotBlank() }.joinToString(" · ").uppercase(I18n.locale)
+        val t = TextUtils.ellipsize(full, tag, r.width() * 0.7f, TextUtils.TruncateAt.END).toString()
+        if (t.isNotEmpty()) {
+            val tw = tag.measureText(t) + 18 * d; val th = 24 * d
+            val x = r.right - tw - 8 * d; val y = r.bottom - th - 8 * d
+            frame.style = Paint.Style.FILL; frame.color = INK; c.drawRect(x + 3 * d, y + 3 * d, x + tw + 3 * d, y + th + 3 * d, frame)
+            frame.color = if (told?.second == true) 0xFFC8102E.toInt() else Color.WHITE; c.drawRect(x, y, x + tw, y + th, frame)
+            frame.style = Paint.Style.STROKE; frame.strokeWidth = 2 * d; frame.color = INK; c.drawRect(x, y, x + tw, y + th, frame)
+            tag.color = if (told?.second == true) Color.WHITE else INK
+            c.drawText(t, x + 9 * d, y + th / 2 - (tag.descent() + tag.ascent()) / 2, tag)
+        }
+        drawCaption(c, r.left - 2 * d, r.top - 2 * d)
+    }
+
+    /** Cartouche crème « Pendant ce temps… » en haut à gauche de la case. */
+    private fun drawCaption(c: Canvas, x: Float = 0f, y: Float = 0f) {
+        val cap = caption ?: return
+        val d = context.resources.displayMetrics.density
+        capPaint.typeface = Skin.titleFace ?: Skin.bold; capPaint.textSize = 14 * d; capPaint.letterSpacing = 0.04f
+        val t = TextUtils.ellipsize(cap.uppercase(I18n.locale), capPaint, width * 0.8f, TextUtils.TruncateAt.END).toString()
+        val cw = capPaint.measureText(t) + 20 * d; val ch = 26 * d
+        capPaint.style = Paint.Style.FILL; capPaint.color = 0xFFFFF3C4.toInt(); c.drawRect(x, y, x + cw, y + ch, capPaint)
+        capPaint.style = Paint.Style.STROKE; capPaint.strokeWidth = 2.5f * d; capPaint.color = 0xFF0B0D14.toInt()
+        c.drawRect(x + 1.25f * d, y + 1.25f * d, x + cw - 1.25f * d, y + ch - 1.25f * d, capPaint)
+        capPaint.style = Paint.Style.FILL; capPaint.color = 0xFF16181D.toInt()
+        c.drawText(t, x + 10 * d, y + ch / 2 - (capPaint.descent() + capPaint.ascent()) / 2, capPaint)
     }
 }
+
+private const val INK = 0xFF0B0D14.toInt()
+private const val CREAM_EDGE = 0xFFF1E8CF.toInt()
 
 /** Grille des caméras : vignettes 16:9, colonnes selon la largeur. */
 class CameraGrid(ctx: Context) : ViewGroup(ctx) {

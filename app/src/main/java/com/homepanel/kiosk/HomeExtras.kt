@@ -138,12 +138,12 @@ object HomeExtras {
         init {
             addView(android.widget.ImageView(ctx).apply {
                 setImageResource(R.drawable.ic_morning)
-                imageTintList = android.content.res.ColorStateList.valueOf(Skin.headerTint(false))
+                tintHeaderIcon(this, false, "morning")
             }, LayoutParams(ctx.dp(30), ctx.dp(30), Gravity.CENTER))
             addView(dot, LayoutParams(ctx.dp(11), ctx.dp(11), Gravity.TOP or Gravity.END))
-            setPadding(ctx.dp(6), ctx.dp(4), ctx.dp(4), ctx.dp(4))
+            setPadding(ctx.dp(5), ctx.dp(4), ctx.dp(5), ctx.dp(4))
             isClickable = true
-            background = Skin.headerButton(ctx, false) ?: android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Skin.fg(0x33)), null, oval(Skin.ink))
+            background = Skin.headerButton(ctx, false, "morning") ?: android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Skin.fg(0x33)), null, oval(Skin.ink))
             contentDescription = tr("Ce matin")
             visibility = View.GONE
         }

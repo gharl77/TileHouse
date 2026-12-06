@@ -38,6 +38,17 @@ class Views<V> {
 }
 
 fun roundRect(color: Int, radius: Float) = GradientDrawable().apply { setColor(color); cornerRadius = radius }
+
+/**
+ * Fond d'un bouton ou d'une case dans un panneau : un simple arrondi, ou en bande dessinée une case cernée d'encre avec
+ * son ombre franche (une couleur translucide est d'abord posée sur le fond du panneau).
+ */
+fun Context.box(color: Int, radius: Float): android.graphics.drawable.Drawable {
+    if (!Skin.cover) return roundRect(color, radius)
+    val a = (color ushr 24) / 255f
+    val fill = if (a >= 0.88f) color or 0xFF000000.toInt() else Skin.mix(color or 0xFF000000.toInt(), Skin.panel, a)
+    return InkDrawable(fill, 0xFF0B0D14.toInt(), dpf(2f), dpf(5f), dpf(3f))
+}
 fun oval(color: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
 
 const val WHITE_TILE = 0xF5FFFFFF.toInt()
@@ -76,6 +87,8 @@ fun Context.label(size: Float, color: Int = Skin.ink, bold: Boolean = false, tex
     textSize = size * Skin.textScale
     setTextColor(color)
     if (bold) typeface = Skin.bold else Skin.regular?.let { typeface = it }
+    // Bande dessinée : les grands titres (fenêtres, panneaux, valeurs) en lettrage de BD.
+    if (bold && size >= 20f && Skin.cover) Skin.titleFace?.let { typeface = it; letterSpacing = 0.03f }
     this.text = text
 }
 
@@ -100,15 +113,58 @@ fun Context.tagLabel(text: String, plainColor: Int, size: Float = 13.5f): TextVi
 }
 
 /** Bouton rond de l'en-tête : fond et teinte de l'icône selon la skin ([active] : musique en cours, match en direct…). */
-fun styleHeaderButton(v: View, icon: ImageView?, active: Boolean) {
-    Skin.headerButton(v.context, active)?.let { v.background = it }
-    icon?.imageTintList = ColorStateList.valueOf(Skin.headerTint(active))
+fun styleHeaderButton(v: View, icon: ImageView?, active: Boolean, kind: String = "") {
+    Skin.headerButton(v.context, active, kind)?.let { v.background = it }
+    icon?.let { tintHeaderIcon(it, active, kind) }
+}
+
+/**
+ * Pastille de nombre d'un bouton du haut. En bande dessinée, le chiffre est bien centré (police droite, sans marge de
+ * police) et la pastille sort dans le coin du bouton pour laisser voir l'icône.
+ */
+fun cornerBadge(badge: TextView) {
+    if (!Skin.cover) return
+    badge.includeFontPadding = false
+    badge.typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+    badge.textSize = 12f
+    badge.setPadding(badge.context.dp(4), 0, badge.context.dp(4), 0)
+    badge.minWidth = badge.context.dp(20)
+    badge.translationX = badge.context.dpf(9f)
+    badge.translationY = -badge.context.dpf(8f)
+    // La pastille déborde du bouton : ses parents ne doivent pas la couper.
+    badge.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) {
+            var p = v.parent
+            repeat(5) { (p as? android.view.ViewGroup)?.apply { clipChildren = false; clipToPadding = false }; p = p?.parent }
+        }
+        override fun onViewDetachedFromWindow(v: View) {}
+    })
+}
+
+/** Teinte l'icône d'un bouton du haut ; en bande dessinée, elle est de la couleur de l'outil et cernée d'encre. */
+fun tintHeaderIcon(iv: ImageView, active: Boolean, kind: String) {
+    val color = Skin.headerTint(active, kind)
+    if (!Skin.inkedHeaderIcons) { iv.imageTintList = ColorStateList.valueOf(color); return }
+    val base = (iv.drawable as? InkedDrawable)?.inner ?: iv.drawable ?: return
+    iv.imageTintList = null
+    iv.setImageDrawable(InkedDrawable(base.mutate(), color, 0xFF0B0D14.toInt(), iv.context.dpf(1.6f)))
+}
+
+/**
+ * Fond et teinte d'un bouton rond. En bande dessinée, le rond est cerné d'encre avec une ombre franche : crème avec une
+ * icône foncée quand le fond était discret (translucide), sinon de sa couleur pleine.
+ */
+fun styleRound(v: ImageView, bg: Int, tint: Int) {
+    if (!Skin.cover) { v.background = oval(bg); v.imageTintList = ColorStateList.valueOf(tint); return }
+    val plain = (bg ushr 24) < 0xE0
+    val fill = if (plain) 0xFFFFF3C4.toInt() else bg or 0xFF000000.toInt()
+    v.background = InkDrawable(fill, 0xFF0B0D14.toInt(), v.context.dpf(2.5f), v.context.dpf(200f), v.context.dpf(3f))
+    v.imageTintList = ColorStateList.valueOf(if (plain) 0xFF16181D.toInt() else HomeExtras.textOn(fill))
 }
 
 fun Context.roundIcon(iconRes: Int, sizeDp: Int, bg: Int, tint: Int, onClick: () -> Unit) = ImageView(this).apply {
     setImageResource(iconRes)
-    imageTintList = ColorStateList.valueOf(tint)
-    background = oval(bg)
+    styleRound(this, bg, tint)
     val pad = dp(sizeDp) / 4
     setPadding(pad, pad, pad, pad)
     layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)).apply { setMargins(dp(10), 0, dp(10), 0) }
@@ -230,8 +286,20 @@ class TileView(ctx: Context) : View(ctx) {
     /** [switchable] : l'appareil s'allume et s'éteint d'un toucher (la skin peut alors dessiner un interrupteur). */
     private var switchable = false
 
-    fun bind(name: String, status: String, active: Boolean, unavailable: Boolean, accent: Int, iconRes: Int, level: Int? = null, switchable: Boolean = false) {
-        this.level = level; this.switchable = switchable
+    /** [dimmable] : lumière à intensité variable (allumée ou non) ; la skin peut lui dessiner un curseur. */
+    private var dimmable = false
+    private var burstIcon: BurstDrawable? = null
+    /** Autocollant de bande dessinée : tampon (« Ouvert ! ») ou bulle (« Zzz… »), à droite de la rangée. */
+    var sticker: Cover.Sticker? = null
+        set(v) { if (field != v) { field = v; invalidate() } }
+    private val stickerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val stickerRect = RectF()
+    private val barRect = RectF()
+    private val hatch = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0x1CFFFFFF }
+
+    fun bind(name: String, status: String, active: Boolean, unavailable: Boolean, accent: Int, iconRes: Int, level: Int? = null, switchable: Boolean = false,
+             dimmable: Boolean = false) {
+        this.level = level; this.switchable = switchable; this.dimmable = dimmable
         this.name = name; this.status = status; this.active = active; this.accent = accent
         look = Skin.tile(active, accent)
         tooltipText = name // nom complet au survol (souris) 
@@ -241,6 +309,31 @@ class TileView(ctx: Context) : View(ctx) {
         }
         alpha = if (unavailable) 0.55f else 1f
         invalidate()
+    }
+
+    /** Dessine l'autocollant, son bord droit à [right] ; renvoie son bord gauche. */
+    private fun drawSticker(c: Canvas, st: Cover.Sticker, right: Float, bottom: Float, cy: Float): Float {
+        val d = context.resources.displayMetrics.density
+        stickerPaint.typeface = Skin.titleFace ?: Skin.bold; stickerPaint.textSize = (if (st.stamp) 13f else 15f) * d; stickerPaint.letterSpacing = 0.06f
+        val text = st.text.uppercase(I18n.locale)
+        val tw = stickerPaint.measureText(text); val ph = 8 * d; val bh = (if (st.stamp) 22 else 27) * d
+        val left = right - tw - 2 * ph
+        if (st.stamp) stickerRect.set(left, bottom - 10 * d - bh, right, bottom - 10 * d) else stickerRect.set(left, cy - bh / 2, right, cy + bh / 2)
+        c.save(); c.rotate(if (st.stamp) -8f else 0f, stickerRect.centerX(), stickerRect.centerY())
+        val ink = 0xFF0B0D14.toInt(); val red = 0xFFE0574A.toInt()
+        val rr = if (st.stamp) 4 * d else bh / 2
+        if (!st.stamp) {
+            stickerPaint.style = Paint.Style.FILL; stickerPaint.color = if (st.alert) 0xFFC2362B.toInt() else Color.WHITE
+            c.drawRoundRect(stickerRect, rr, rr, stickerPaint)
+        }
+        stickerPaint.style = Paint.Style.STROKE; stickerPaint.strokeWidth = (if (st.stamp) 2.5f else 2f) * d
+        stickerPaint.color = if (st.stamp) red else ink
+        inner.set(stickerRect); inner.inset(stickerPaint.strokeWidth / 2, stickerPaint.strokeWidth / 2); c.drawRoundRect(inner, rr, rr, stickerPaint)
+        stickerPaint.style = Paint.Style.FILL
+        stickerPaint.color = if (st.stamp) red else if (st.alert) Color.WHITE else 0xFF16181D.toInt()
+        c.drawText(text, left + ph, stickerRect.centerY() - (stickerPaint.descent() + stickerPaint.ascent()) / 2, stickerPaint)
+        c.restore()
+        return left
     }
 
     override fun setPressed(pressed: Boolean) {
@@ -284,13 +377,45 @@ class TileView(ctx: Context) : View(ctx) {
         // Au repos, le niveau de la lumière remplit discrètement la tuile ; pendant le réglage, il suit le doigt, plus marqué.
         val adjusting = sliding || android.os.SystemClock.uptimeMillis() < holdUntil
         val shown = if (adjusting) slideV else level?.toFloat()
-        if (shown != null && shown > 0f) {
+        val bar = k.bar != 0 && dimmable
+        if (shown != null && shown > 0f && !bar) {
             if (cut > 0f) cutPath(clip, 0f, 0f, w, h, cut) else { clip.rewind(); clip.addRoundRect(rect, radius, radius, android.graphics.Path.Direction.CW) }
             levelPaint.color = (accent and 0x00FFFFFF) or (if (adjusting) 0x66000000 else 0x30000000)
             c.save(); c.clipPath(clip); c.drawRect(0f, 0f, rect.width() * shown / 100f, rect.bottom, levelPaint); c.restore()
         }
         val status = if (adjusting) levelText(slideV.roundToInt()) else status
-        if (k.iconCircle != 0) { circle.color = k.iconCircle; c.drawCircle(cx, cy, iconD / 2f, circle) }
+        // Rangée de bande dessinée : curseur hachuré à droite, rempli d'or jusqu'au niveau, avec sa poignée blanche.
+        var textRight = w
+        if (bar) {
+            val bw = minOf(rect.width() * 0.42f, context.dpf(230)); val bh = context.dpf(30)
+            barRect.set(rect.right - pad - bw, cy - bh / 2f, rect.right - pad, cy + bh / 2f)
+            textRight = barRect.left - context.dpf(12)
+            val r = context.dpf(7)
+            circle.color = k.bar; c.drawRoundRect(barRect, r, r, circle)
+            clip.rewind(); clip.addRoundRect(barRect, r, r, android.graphics.Path.Direction.CW)
+            c.save(); c.clipPath(clip)
+            hatch.strokeWidth = context.dpf(2); val step = context.dpf(7)
+            var x = barRect.left - bh
+            while (x < barRect.right) { c.drawLine(x, barRect.bottom, x + bh, barRect.top, hatch); x += step }
+            val v = (shown ?: 0f).coerceIn(0f, 100f)
+            if (v > 0f) {
+                val fx = barRect.left + barRect.width() * v / 100f
+                circle.color = k.barFill; c.drawRect(barRect.left, barRect.top, fx, barRect.bottom, circle)
+                circle.color = Color.WHITE; c.drawRect(fx - context.dpf(5), barRect.top + context.dpf(5), fx - context.dpf(2), barRect.bottom - context.dpf(5), circle)
+            }
+            c.restore()
+            stroke.strokeWidth = context.dpf(2); stroke.color = k.barInk
+            inner.set(barRect); inner.inset(stroke.strokeWidth / 2, stroke.strokeWidth / 2); c.drawRoundRect(inner, r, r, stroke)
+        }
+        if (k.iconBurst != 0) {
+            // Allumé : l'icône dans une étoile dorée cernée d'encre.
+            val b = burstIcon ?: BurstDrawable(k.iconBurst, k.iconRing, context.dpf(2f)).also { burstIcon = it }
+            val half = iconD * 0.66f
+            b.setBounds((cx - half).toInt(), (cy - half).toInt(), (cx + half).toInt(), (cy + half).toInt()); b.draw(c)
+        } else if (k.iconCircle != 0) {
+            circle.color = k.iconCircle; c.drawCircle(cx, cy, iconD / 2f, circle)
+            if (k.iconRing != 0) { stroke.strokeWidth = context.dpf(2); stroke.color = k.iconRing; c.drawCircle(cx, cy, iconD / 2f - stroke.strokeWidth / 2, stroke) }
+        }
         if (k.toggle && switchable) {
             // Interrupteur à bascule : le levier est en haut et coloré quand c'est allumé, en bas et gris sinon.
             val bw = iconD * 0.52f; val bh = iconD * 1.05f
@@ -303,11 +428,11 @@ class TileView(ctx: Context) : View(ctx) {
         } else icon?.let {
             val s = (iconD * k.iconScale).toInt()
             it.setBounds((cx - s / 2f).toInt(), (cy - s / 2f).toInt(), (cx + s / 2f).toInt(), (cy + s / 2f).toInt())
-            it.setTint(k.iconTint)
-            it.draw(c)
+            if (k.iconInk != 0) drawInked(c, it, k.iconTint, k.iconInk, context.dpf(1.5f)) else { it.setTint(k.iconTint); it.draw(c) }
         }
         if (k.dot != 0) { circle.color = k.dot; c.drawCircle(w - pad, cy, context.dpf(4), circle) }
-        val avail = max(0f, w - tx - pad - if (k.dot != 0) context.dpf(14) else 0f)
+        sticker?.let { st -> textRight = minOf(textRight, drawSticker(c, st, if (bar) barRect.left - context.dpf(10) else rect.right - pad, rect.bottom, cy) - context.dpf(10)) }
+        val avail = max(0f, minOf(w - pad, textRight) - tx - if (k.dot != 0) context.dpf(14) else 0f)
         k.nameFace?.let { namePaint.typeface = it }
         k.statusFace?.let { statusPaint.typeface = it }
         namePaint.color = k.name
@@ -420,12 +545,24 @@ class VerticalSlider(ctx: Context) : View(ctx) {
         c.restoreToCount(sc)
         // Bande dessinée : le curseur est cerné d'encre, et le niveau tracé d'un trait.
         if (Skin.sliderInk != 0) {
+            // Hachures sur la partie vide, comme le curseur des rangées, et une poignée blanche au niveau.
+            if (Skin.cover && value < 100f) {
+                c.save(); clip.rewind(); clip.addRoundRect(rect, radius, radius, android.graphics.Path.Direction.CW); c.clipPath(clip)
+                c.clipRect(0f, 0f, width.toFloat(), level)
+                hatch.strokeWidth = context.dpf(2.5f); hatch.color = (Skin.sliderInk and 0x00FFFFFF) or 0x59000000
+                val step = context.dpf(12); var y = -width.toFloat()
+                while (y < level) { c.drawLine(0f, y + width, width.toFloat(), y, hatch); y += step }
+                c.restore()
+                if (value > 0f) { hatch.color = Color.WHITE; hatch.strokeWidth = context.dpf(4); c.drawLine(width * 0.3f, level + context.dpf(8), width * 0.7f, level + context.dpf(8), hatch) }
+            }
             val sw = context.dpf(3); outline.strokeWidth = sw; outline.color = Skin.sliderInk
             if (value > 0f && value < 100f) c.drawLine(0f, level, width.toFloat(), level, outline)
             rect.inset(sw / 2, sw / 2); c.drawRoundRect(rect, radius, radius, outline)
         }
     }
     private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val hatch = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val clip = android.graphics.Path()
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
@@ -456,11 +593,37 @@ class VerticalSlider(ctx: Context) : View(ctx) {
 }
 
 /** Titre de section ; dans le tableau de bord, une étiquette gravée : petites majuscules espacées. */
-fun Context.sectionLabel(text: String) = label(17f, Skin.fg(0xE6), true, text).apply {
-    if (Skin.gauges) { this.text = text.uppercase(I18n.locale); textSize = 13f; letterSpacing = 0.16f; setTextColor(Skin.mute) }
-    // Bande dessinée : lettrage en capitales, de la couleur des titres.
-    Skin.titleFace?.let { typeface = it; isAllCaps = Skin.titleCaps; letterSpacing = 0.06f; textSize = 21f * Skin.textScale }
-    if (Skin.sectionColor != 0) setTextColor(Skin.sectionColor)
+fun Context.sectionLabel(text: String): TextView {
+    val box = Skin.cartouche(this)
+    val v = if (box != null) CartoucheLabel(this, box) else TextView(this)
+    return v.apply {
+        textSize = 17f * Skin.textScale; setTextColor(Skin.fg(0xE6)); typeface = Skin.bold; this.text = text
+        if (Skin.gauges) { this.text = text.uppercase(I18n.locale); textSize = 13f; letterSpacing = 0.16f; setTextColor(Skin.mute) }
+        // Bande dessinée : lettrage en capitales, de la couleur des titres.
+        Skin.titleFace?.let { typeface = it; isAllCaps = Skin.titleCaps; letterSpacing = 0.06f; textSize = 21f * Skin.textScale }
+        if (Skin.sectionColor != 0) setTextColor(Skin.sectionColor)
+        if (box != null) { setTextColor(Skin.cartoucheInk); textSize = 19f * Skin.textScale }
+    }
+}
+
+/**
+ * Titre de section dans un cartouche penché (bande dessinée) : il ne prend que la largeur de son texte, et les marges
+ * que les écrans lui donnent avec setPadding deviennent ses marges extérieures.
+ */
+private class CartoucheLabel(ctx: Context, box: android.graphics.drawable.Drawable) : TextView(ctx) {
+    private val ready = true
+    init {
+        background = box; rotation = Skin.cartoucheTilt
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        setPadding(0, 0, 0, 0)
+    }
+    override fun setPadding(left: Int, top: Int, right: Int, bottom: Int) {
+        // Pendant la construction de TextView, [ready] vaut encore false : on laisse faire.
+        if (!ready || layoutParams == null) return super.setPadding(left, top, right, bottom)
+        (layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let { it.setMargins(left + context.dp(4), top, 0, bottom) }
+        // Place du texte dans le cartouche, ombre comprise (3 dp en bas à droite).
+        super.setPadding(context.dp(12), context.dp(4), context.dp(15), context.dp(7))
+    }
 }
 
 /** Chiffres à sept segments : quels segments (a à g, du haut dans le sens horaire, g au milieu) s'allument pour chaque chiffre. */
@@ -511,6 +674,32 @@ class ClockText(ctx: Context) : TextView(ctx) {
     }
 }
 
+/**
+ * Icône de bande dessinée : la forme est d'abord dessinée à l'encre tout autour (contour épais) et décalée en bas à droite
+ * (ombre franche), puis remplie de [fill] par-dessus. Les bornes de [d] doivent être posées.
+ */
+fun drawInked(c: Canvas, d: android.graphics.drawable.Drawable, fill: Int, ink: Int, px: Float) {
+    d.setTint(ink)
+    c.save(); c.translate(px * 1.6f, px * 1.6f); d.draw(c); c.restore()
+    for (i in 0 until 8) {
+        val a = Math.PI * i / 4
+        c.save(); c.translate((Math.cos(a) * px).toFloat(), (Math.sin(a) * px).toFloat()); d.draw(c); c.restore()
+    }
+    d.setTint(fill); d.draw(c)
+}
+
+/** Icône cernée d'encre (voir [drawInked]), pour les pastilles et les boutons. */
+class InkedDrawable(private val d: android.graphics.drawable.Drawable, private val fill: Int, private val ink: Int, private val px: Float) : android.graphics.drawable.Drawable() {
+    val inner get() = d
+    override fun draw(c: Canvas) { d.bounds = bounds; drawInked(c, d, fill, ink, px) }
+    override fun getIntrinsicWidth() = d.intrinsicWidth
+    override fun getIntrinsicHeight() = d.intrinsicHeight
+    override fun setAlpha(alpha: Int) { d.alpha = alpha }
+    override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+}
+
 /** Pastille de l'en-tête (icône + texte). */
 fun Context.chipView(c: Present.Chip) = TextView(this).apply {
     val (bg, fg) = c.color?.let { Skin.chipColored(this@chipView, it) } ?: Skin.chip(this@chipView, c.level)
@@ -523,12 +712,16 @@ fun Context.chipView(c: Present.Chip) = TextView(this).apply {
         val s = dp((if (c.iconTint != null) 22 else 18) * Skin.textScale)
         d.setBounds(0, 0, s, s)
         d.setTint(c.iconTint ?: fg)
-        setCompoundDrawables(d, null, null, null)
+        // Bande dessinée : l'icône est cernée d'encre ; dorée sur une pastille crème, blanche sur une pastille de couleur.
+        val icon = if (Skin.cover) InkedDrawable(d, c.iconTint ?: if (c.level == 0 && c.color == null) 0xFFEDB84A.toInt() else 0xFFFFFFFF.toInt(), 0xFF0B0D14.toInt(), dpf(1.3f)).apply { setBounds(0, 0, s, s) } else d
+        setCompoundDrawables(icon, null, null, null)
     }
     compoundDrawablePadding = dp(6)
     val k = Skin.textScale
     setPadding(dp(10 * k), dp(6 * k), dp(14 * k), dp(6 * k))
     background = bg
+    // Bande dessinée : lettrage en capitales, comme les cartouches.
+    if (Skin.cover) Skin.titleFace?.let { typeface = it; text = c.text.uppercase(I18n.locale); letterSpacing = 0.04f; textSize = 16f * Skin.textScale; setPadding(dp(10 * k), dp(5 * k), dp(15 * k), dp(8 * k)) }
     if (Skin.gauges) {
         // Voyant de tableau de bord : case de largeur fixe, texte gravé en majuscules.
         text = c.text.uppercase(I18n.locale)

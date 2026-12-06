@@ -69,7 +69,7 @@ memory‑light on aging hardware (developed on a Samsung Galaxy Tab A 10.1, SM�
 - **Camera alerts**: the live view pops up when a camera sees a person or when someone rings the doorbell.
 - **Notifications from Home Assistant** in a card in the middle of the screen, with title, icon, colour and camera snapshot, and a
   **notification center** (bell with an unread counter) for the ones nobody confirmed.
-- **Screen saver** with the time and weather, a radar sweep of the house, a photo frame or a black screen, and optional **wake on motion** with the tablet's front camera.
+- **Screen saver** with the time and weather, a comic-book **night city**, a radar sweep of the house, a photo frame or a black screen, and optional **wake on motion** with the tablet's front camera.
 - **Robot vacuums**: state, battery, start / pause / stop / return to base.
 - **Music** with Music Assistant: favourites, playlists, radio and albums, on the speakers you choose, with volume, shuffle,
   repeat, queue and transfer to another speaker.
@@ -87,7 +87,8 @@ memory‑light on aging hardware (developed on a Samsung Galaxy Tab A 10.1, SM�
   | <img src="docs/screenshots/side-home.png" alt="Home screen with the room rail on the left"> | <img src="docs/screenshots/side-room.png" alt="A room with the camera and the player side by side"> |
 
   <img src="docs/screenshots/side-home-extras.png" width="860" alt="Home screen with list previews, favourite devices and cameras">
-- **Sections shown**: hide what you do not use — weather, agenda, shortcuts, electricity chip, scores, timers, lists, Music, This morning — in the settings or on the web page (*Appearance → Sections shown*); a hidden section keeps its settings.
+- **Sections shown**: hide what you do not use — weather, agenda, shortcuts, electricity chip… — in the settings or on the web page (*Appearance → Sections shown*); a hidden section keeps its settings.
+- **Top buttons**: each tool next to the clock — scores, timers, lists, Music, This morning, the notification bell — can be removed (*Appearance → Top buttons*); its home card or preview goes with it, and without the bell notifications still pop up when they arrive.
 - **Home screen by priority** (optional): a *Needs attention* area, quiet chips, and cards you choose, size and order for each time of day — weather, calendar, news, electricity, now playing, a room, a device, a camera.
 - **Header chips** summarising temperature, humidity, motion, doors, windows, blinds and curtains, leaks, smoke detectors and locks, tap for the details and quick actions.
 - **Web configuration page** served by the tablet itself: set everything up comfortably from a computer or phone.
@@ -648,7 +649,11 @@ With a button:
 Everything here is in the tablet's **Screen** and **Alerts** tabs and on the web page (*Screen & sleep*, *Alerts & sounds*).
 
 **Screen saver:** after the idle delay the screen shows the **time, date and current weather** (moving a little every
-minute so nothing burns in, at a brightness you choose, 1–60 %), a **radar**, a **photo frame**, or a **black screen**. A touch wakes it.
+minute so nothing burns in, at a brightness you choose, 1–60 %), the **night city**, a **radar**, a **photo frame**, or a **black screen**. A touch wakes it.
+The **night city** is a comic-book page: an inked skyline under a dotted night sky, the moon in its real phase, and one lit window
+for each light on in the house (the house's own windows first). The time sits in a tilted gold caption, the date in a cream one, and
+the same panels as the time-and-weather screen saver (weather with a comic illustration and its sound effect — *BRRR!*, *DRIP DROP!*
+—, scores, what is playing) are inked panels; a *Zzz…* floats over the roofs and everything drifts a little every minute.
 Under the time and the date, a row of roomy panels shows the weather, the **score** of the teams you follow (the two logos, up to two games) and **what
 is playing** (a small image, the title, the player, the app and the channel), and when several players are playing they take turns every ten seconds.
 The photo frame shows an **Immich** album or your favourites, changing photo every 30 seconds (10 s to 5 min), with the time and
@@ -712,7 +717,9 @@ The background is **a theme or a wallpaper, one or the other**: choosing one tur
   (*Appearance → Background → My photo*). It is reduced to the screen size, kept only on the tablet, and covered with a veil that
   depends on the skin so the text stays readable (dark for most skins, light paper for Paper). Pastel and Neon take their
   colour from the photo. A photo taken sideways by a phone is straightened. Demo mode never shows your photo.
-- A **theme** is one of 18 that add a gradient, a few discreet decorations and a matching greeting. Coming back from a wallpaper
+- A **theme** is one of 18 that add a gradient, a few discreet decorations and a matching greeting. A holiday's wish
+  (*Merry Christmas*) shows on the day itself; the days before, the greeting counts down (*19 days until Christmas*, in French
+  *J-19 avant Noël*), and after the day it goes back to the usual greeting. Coming back from a wallpaper
   to *Theme* brings back the last theme used, or the season's.
 
 - **Automatic theme**: pick *Automatic (season and holidays)* and the theme follows the date by itself — a holiday when its day
@@ -877,12 +884,38 @@ The structure stays the same (only Cockpit and Comic book move the chips under t
   Long statuses are shortened (a thermostat shows `20.5° → 21°`).
 - **Large print**: the HomeKit look with very large, high-contrast text and 3 tiles per row, readable from across the room.
   The header keeps its chips on one row, alerts first; a **+N** chip opens the full list.
-- **Comic book**: a comic-book page at night. Cards, tiles, chips and control windows are night-blue panels **outlined in ink with
-  a hard shadow**; the header is a **gold banner**; the rooms on the left are tabs, the one shown in gold. Titles use comic
-  lettering (Bangers) in capitals, card titles sit in **cream captions** (*WEATHER*, *CALENDAR*, *MESSAGE*), the author of a family
-  message is a gold tag, a message less than three hours old wears a **NEW!** star and you write one with the **WRITE!** star.
-  Text uses Comic Neue. The theme keeps its background gradient, its decorations and its greeting (autumn leaves, Christmas,
-  Valentine's hearts…), with a dot screen over it.
+- **Comic book**: a comic-book page at night, in the style of the *Comic Book* dashboards made for Home Assistant. The page is
+  night blue with a **dot screen**, whatever the theme; cards, chips and control windows are night-blue panels **outlined in ink
+  with a hard shadow**, each one slightly **tilted**, as if drawn by hand. The screen's title sits in a tilted **gold caption**;
+  the rooms on the left are tabs, the one shown in gold. Titles use comic lettering (Bangers) in capitals, section and card
+  titles sit in **cream captions** (*LIGHTS*, *WEATHER*, *MESSAGE*), the author of a family message is a gold tag, a message less
+  than three hours old wears a **NEW!** star and you write one with the **WRITE!** star. Devices are **rows**, two per line: a
+  round icon, which moves into a **gold star** when the device is on, and for a dimmable light a **hatched slider** filled in gold
+  up to its brightness. Stickers tell what is going on: an open door, window or unlocked lock gets a red **OPEN!** stamp, the
+  robot vacuum talks (*Zzz…* on its base, *Cleaning!*, *Heading home!*, *Help!* in red when stuck), the card of what is playing
+  wears an **ON AIR!** star, cameras are **framed panels** (the picture outlined in ink in a cream margin, with a hard shadow, a
+  *MEANWHILE… GARAGE* caption and a white *CAMERA · 3 MIN AGO* tag) and the live view has a **LIVE!** caption, and the low
+  batteries window a **FLAT!** star. A room shows its page number under its name (*– 1 –*) and opens with a cream caption
+  (*MEANWHILE… SOMEONE'S HERE · 2 LIGHTS ON*). Chips are cream captions in comic lettering (gold when something is on, red for an
+  alert), icons are outlined in ink, the rooms in the side bar have **colour illustrations** (sofa, bed, bath, pot, desk, stairs,
+  tree…, chosen from the room's name; a room named after someone in the house is a kid's bedroom), the top buttons are cream
+  circles whose icon has the **colour of its object** (gold bell, black note, yellow sun, silver stopwatch, green ticks), with the
+  count in a small badge on the corner, the weather card has **comic illustrations** that move gently (the sun turns, clouds drift) with its sound
+  effect, the agenda is a column of dates with each event on a tilted **cream slip**, a game shows its score in big inked figures
+  with a *GAME ON!* sticker, round buttons are inked circles, the sliders of the control windows are hatched, and the
+  timers, lists, notifications and music panels use inked boxes. Text uses Comic Neue.
+  The home screen is a **magazine cover**: the name of the house (the one set in Home Assistant, under *Settings → System →
+  General*) in the gold caption, with snow and a Santa hat at Christmas; touch it for a *KAPOW!*. Next to it, a ribbon names the
+  edition of the moment (*CHRISTMAS EDITION*, *HALLOWEEN EDITION*, *AUTUMN EDITION*…, in the colour of the holiday). Under it,
+  between two rules, the issue line *NO. 340 · SUNDAY, DECEMBER 6, 2026* (the issue number is the day of the year) and the cover
+  price, *$0.00*. Then the greeting in a tilted yellow narrative caption and the family's avatars: their **profile photo** from Home Assistant, in
+  colour with a star when at home, greyed out with an *OUT!* bubble when away; touch one to read *Sam is here! (office)*. A
+  red *My battery! 12 %* bubble appears when a person's phone is almost flat. A presence sensor takes the photo of the person
+  with the same first name; in the web page, under *Who is home*, you can pick another person's photo or upload an image for
+  each one (it stays on the tablet). The house's red alerts (smoke, water…) appear in a **BREAKING NEWS!** star, and the bottom
+  of the page ends with *To be continued… · Story: Home Assistant*. A giant sound effect bursts on screen for a few seconds
+  when something happens: **DING DONG!** at the doorbell, **DRIP DROP!** for a water leak, **VROOM!** when the vacuum starts,
+  **SLAM!** when a door opens.
 
 Pastel and Neon follow the active theme (or wallpaper): changing it changes their colour.
 
@@ -900,7 +933,7 @@ Pastel and Neon follow the active theme (or wallpaper): changing it changes thei
 
 | Comic book: home screen | Comic book: a room |
 |---|---|
-| <img src="docs/screenshots/skin-bd.png" alt="Comic book skin: gold banner, ink-outlined night-blue panels with cream captions, a WRITE! star"> | <img src="docs/screenshots/skin-bd-room.png" alt="Comic book skin in a room: ink-outlined tiles with hard shadows, gold for what is on"> |
+| <img src="docs/screenshots/skin-bd.png" alt="Comic book skin: the home screen as a magazine cover, with the house name in a gold caption with a Santa hat, a Christmas edition ribbon, the issue line with its price, the greeting caption and the family avatars"> | <img src="docs/screenshots/skin-bd-room.png" alt="Comic book skin in a room: device rows with a gold star for what is on and hatched brightness sliders"> |
 
 | Cockpit: home screen | Cockpit: a room |
 |---|---|

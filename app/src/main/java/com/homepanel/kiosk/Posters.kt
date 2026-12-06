@@ -475,12 +475,14 @@ class NowPlayingChip(ctx: Context) : android.widget.FrameLayout(ctx) {
         visibility = View.GONE
     }
 
+    init { cornerBadge(badge) }
+
     init {
         addView(ImageView(ctx).apply {
             setImageResource(R.drawable.ic_tv)
-            imageTintList = android.content.res.ColorStateList.valueOf(Skin.headerTint(true))
-        }, LayoutParams(ctx.dp(30), ctx.dp(30), android.view.Gravity.CENTER))
-        Skin.headerButton(ctx, true)?.let { background = it }
+            tintHeaderIcon(this, !Skin.cover, "playing")
+        }, LayoutParams(ctx.dp(if (Skin.cover) 25 else 30), ctx.dp(if (Skin.cover) 25 else 30), android.view.Gravity.CENTER))
+        Skin.headerButton(ctx, !Skin.cover, "playing")?.let { background = it }
         addView(badge, LayoutParams(LayoutParams.WRAP_CONTENT, ctx.dp(20), android.view.Gravity.TOP or android.view.Gravity.END))
         contentDescription = tr("En lecture")
         visibility = View.GONE

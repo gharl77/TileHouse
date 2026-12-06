@@ -121,11 +121,16 @@ object Themes {
 
     /** Fond de l'écran : le thème s'il y en a un, sinon le fond d'écran (dégradé ou photo personnelle). */
     fun background(ctx: Context, cfg: ConfigStore): Drawable {
+        // Bande dessinée : la page est toujours bleu nuit sous sa trame ; le thème ne se montre qu'au ruban de l'accueil.
+        if (Skin.plainBackground != 0) return dotted(ctx, android.graphics.drawable.ColorDrawable(Skin.plainBackground))
         get(cfg.activeTheme)?.let { return ThemeDrawable(ctx, it) }
         if (PhotoWallpaper.isPhoto(cfg.wallpaper))
             PhotoWallpaper.drawable(ctx, cfg.wallpaper, Skin.photoVeil(cfg.photoVeilLevel), cfg.wallpaperRev)?.let { return it }
-        val plain = Wallpapers.skinned(cfg.wallpaper)
-        // Bande dessinée : la trame de points, aussi sur les fonds d'écran.
+        return dotted(ctx, Wallpapers.skinned(cfg.wallpaper))
+    }
+
+    /** [plain] avec la trame de points de la skin par-dessus, s'il y en a une. */
+    private fun dotted(ctx: Context, plain: Drawable): Drawable {
         if (Skin.dots == 0) return plain
         val dots = Dots(ctx)
         return android.graphics.drawable.LayerDrawable(arrayOf(plain, object : Drawable() {
@@ -137,10 +142,72 @@ object Themes {
         }))
     }
 
-    /** Titre de l'accueil : vœu de fête, ou salutation + motif de saison. */
-    fun greeting(cfg: ConfigStore, hour: Int): String {
+    /** Ruban de l'accueil en bande dessinée : « Édition de Noël », « Édition d'automne »… */
+    fun edition(t: Theme): String = tr(EDITIONS[t.key] ?: "Édition spéciale")
+
+    private val EDITIONS = mapOf(
+        "printemps" to "Édition de printemps", "ete" to "Édition d'été", "automne" to "Édition d'automne", "hiver" to "Édition d'hiver",
+        "jour_an" to "Édition du jour de l'An", "an_lunaire" to "Édition du Nouvel An lunaire", "st_valentin" to "Édition de la Saint-Valentin",
+        "st_patrick" to "Édition de la Saint-Patrick", "paques" to "Édition de Pâques", "fete_meres" to "Édition de la fête des mères",
+        "fete_peres" to "Édition de la fête des pères", "st_jean" to "Édition de la Fête nationale", "canada" to "Édition de la fête du Canada",
+        "independance_us" to "Édition du 4 juillet", "action_grace" to "Édition de l'Action de grâce", "halloween" to "Édition d'Halloween",
+        "hanoukka" to "Édition de Hanoukka", "noel" to "Édition de Noël",
+    )
+
+    /** Date de la fête [key] l'année [y] (mois de 1 à 12, jour), ou null si elle ne se calcule pas (fêtes lunaires). */
+    fun holidayDate(key: String, y: Int, country: String): Pair<Int, Int>? = when (key) {
+        "jour_an" -> 1 to 1
+        "st_valentin" -> 2 to 14
+        "st_patrick" -> 3 to 17
+        "paques" -> easter(y)
+        "fete_meres" -> 5 to nth(y, 5, java.util.Calendar.SUNDAY, 2)
+        "fete_peres" -> 6 to nth(y, 6, java.util.Calendar.SUNDAY, 3)
+        "st_jean" -> 6 to 24
+        "canada" -> 7 to 1
+        "independance_us" -> 7 to 4
+        "action_grace" -> if (country.uppercase() == "US") 11 to nth(y, 11, java.util.Calendar.THURSDAY, 4) else 10 to nth(y, 10, java.util.Calendar.MONDAY, 2)
+        "halloween" -> 10 to 31
+        "noel" -> 12 to 25
+        else -> null
+    }
+
+    /** Jours d'ici la fête [key] (0 = c'est aujourd'hui), cette année ou la suivante ; null si sa date ne se calcule pas. */
+    fun daysUntil(key: String, cal: java.util.Calendar, country: String): Int? {
+        val y = cal.get(java.util.Calendar.YEAR)
+        val today = java.util.GregorianCalendar(y, cal.get(java.util.Calendar.MONTH), cal.get(java.util.Calendar.DAY_OF_MONTH)).timeInMillis
+        for (yy in y..y + 1) {
+            val (m, d) = holidayDate(key, yy, country) ?: return null
+            // Une demi-journée de marge absorbe le changement d'heure.
+            val n = Math.floorDiv(java.util.GregorianCalendar(yy, m - 1, d).timeInMillis - today + 43_200_000L, 86_400_000L).toInt()
+            if (n >= 0) return n
+        }
+        return null
+    }
+
+    /** « J-19 avant Noël » (« 19 days until Christmas »). */
+    fun countdown(key: String, n: Int): String {
+        val phrase = tr(BEFORE[key] ?: return "")
+        return if (I18n.english) "$n ${if (n == 1) "day" else "days"} $phrase" else "J-$n $phrase"
+    }
+
+    private val BEFORE = mapOf(
+        "jour_an" to "avant le jour de l'An", "st_valentin" to "avant la Saint-Valentin", "st_patrick" to "avant la Saint-Patrick",
+        "paques" to "avant Pâques", "fete_meres" to "avant la fête des mères", "fete_peres" to "avant la fête des pères",
+        "st_jean" to "avant la Fête nationale", "canada" to "avant la fête du Canada", "independance_us" to "avant le 4 juillet",
+        "action_grace" to "avant l'Action de grâce", "halloween" to "avant l'Halloween", "noel" to "avant Noël",
+    )
+
+    /**
+     * Titre de l'accueil. Le vœu d'une fête (« Joyeux Noël ») ne s'affiche que le jour même ; les jours d'avant, un
+     * compte à rebours (« J-19 avant Noël ») ; après, la salutation habituelle. Les fêtes dont la date ne se calcule pas
+     * (Nouvel An lunaire, Hanoukka), choisies à la main pour leur période, gardent leur vœu.
+     */
+    fun greeting(cfg: ConfigStore, hour: Int, cal: java.util.Calendar = java.util.Calendar.getInstance(),
+                 country: String = java.util.Locale.getDefault().country): String {
         val t = get(cfg.activeTheme) ?: return HomeText.greeting(hour)
-        return (t.wish ?: HomeText.greeting(hour)) + " " + t.emoji
+        val wish = t.wish ?: return HomeText.greeting(hour) + " " + t.emoji
+        val n = daysUntil(t.key, cal, country) ?: return wish + " " + t.emoji
+        return when (n) { 0 -> wish; in 1..60 -> countdown(t.key, n); else -> HomeText.greeting(hour) } + " " + t.emoji
     }
 }
 

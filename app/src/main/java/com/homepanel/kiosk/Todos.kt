@@ -63,15 +63,17 @@ class TodoButton(ctx: Context) : FrameLayout(ctx) {
         minWidth = ctx.dp(20)
     }
 
+    init { cornerBadge(badge) }
+
     init {
         addView(ImageView(ctx).apply {
             setImageResource(R.drawable.ic_list)
-            imageTintList = android.content.res.ColorStateList.valueOf(Skin.headerTint(false))
+            tintHeaderIcon(this, false, "lists")
         }, LayoutParams(ctx.dp(30), ctx.dp(30), Gravity.CENTER))
         addView(badge, LayoutParams(WRAP_CONTENT, ctx.dp(20), Gravity.TOP or Gravity.END))
-        setPadding(ctx.dp(6), ctx.dp(4), ctx.dp(4), ctx.dp(4))
+        setPadding(ctx.dp(5), ctx.dp(4), ctx.dp(5), ctx.dp(4))
         isClickable = true
-        background = Skin.headerButton(ctx, false) ?: android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33FFFFFF), null, oval(android.graphics.Color.WHITE))
+        background = Skin.headerButton(ctx, false, "lists") ?: android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33FFFFFF), null, oval(android.graphics.Color.WHITE))
         contentDescription = tr("Listes")
         visibility = View.GONE
     }
@@ -119,7 +121,7 @@ class TodoPanel(private val act: MainActivity) : FrameLayout(act) {
         clearBtn.apply {
             text = tr("Retirer les cochés")
             typeface = Skin.medium
-            background = roundRect(Skin.fg(0x24), act.dpf(18))
+            background = act.box(Skin.fg(0x24), act.dpf(18))
             setPadding(act.dp(16), act.dp(9), act.dp(16), act.dp(9))
             setOnClickListener {
                 if (items.none { it.done }) return@setOnClickListener
@@ -152,7 +154,7 @@ class TodoPanel(private val act: MainActivity) : FrameLayout(act) {
         addRow.addView(input, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         addRow.addView(act.label(17f, Skin.onPrimary, true, tr("Ajouter")).apply {
             gravity = Gravity.CENTER
-            background = roundRect(Skin.accent, act.dpf(14))
+            background = act.box(Skin.accent, act.dpf(14))
             setPadding(act.dp(22), act.dp(13), act.dp(22), act.dp(13))
             setOnClickListener { addItem() }
         }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = act.dp(10) })
@@ -251,7 +253,7 @@ class TodoPanel(private val act: MainActivity) : FrameLayout(act) {
         val r = LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(act.dp(14), act.dp(13), act.dp(16), act.dp(13))
-            background = roundRect(Skin.fg(if (item.done) 0x08 else 0x14), act.dpf(16))
+            background = act.box(Skin.fg(if (item.done) 0x08 else 0x14), act.dpf(16))
             isClickable = true
         }
         r.addView(act.label(18f, if (item.done) Skin.onPrimary else android.graphics.Color.TRANSPARENT, true, "✓").apply {
@@ -287,7 +289,7 @@ class TodoPanel(private val act: MainActivity) : FrameLayout(act) {
         }
         box.addView(act.label(21f, Skin.ink, true, name).apply { setPadding(0, 0, 0, act.dp(14)) })
         box.addView(act.label(17f, 0xFFFF6B60.toInt(), true, "✕  " + tr("Retirer de la liste")).apply {
-            background = roundRect(0x33FF453A, act.dpf(16))
+            background = act.box(0x33FF453A, act.dpf(16))
             setPadding(act.dp(20), act.dp(14), act.dp(20), act.dp(14))
             setOnClickListener {
                 Todos.remove(ha, entity, item)
@@ -301,7 +303,7 @@ class TodoPanel(private val act: MainActivity) : FrameLayout(act) {
         for (m in listOf(5, 10, 15, 20, 30, 45, 60, 90, 120)) flow.addView(act.label(18f, Skin.ink).apply {
             text = if (m < 60) "$m min" else if (m % 60 == 0) "${m / 60} h" else "${m / 60} h ${m % 60}"
             typeface = Skin.medium
-            background = roundRect(Skin.fg(0x24), act.dpf(16))
+            background = act.box(Skin.fg(0x24), act.dpf(16))
             setPadding(act.dp(20), act.dp(14), act.dp(20), act.dp(14))
             setOnClickListener {
                 KitchenTimers.start(m, name = name)

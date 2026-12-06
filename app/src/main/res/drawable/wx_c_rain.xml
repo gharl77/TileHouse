@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Illustration météo (bande dessinée), dessinée pour TileHouse. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+    <path android:pathData="M10.4,31h27.3a8.4,8.4 0 0 0 0,-16.8a11.55,11.55 0 0 0 -21.0,-4.2a8.4,8.4 0 0 0 -6.3,21.0z" android:fillColor="#FFC9CEDB" android:strokeColor="#FF0B0D14" android:strokeWidth="1.8" android:strokeLineJoin="round" android:strokeLineCap="round" />
+    <path android:pathData="M14,36l-3,7M24,36l-3,7M34,36l-3,7" android:strokeColor="#FF5DA9E9" android:strokeWidth="2.6" android:strokeLineJoin="round" android:strokeLineCap="round" />
+</vector>

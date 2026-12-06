@@ -34,6 +34,14 @@ class TileLook(
     val dot: Int = 0,              // point à droite quand l'appareil est allumé (0 = aucun)
     val shadow: Int = 0,           // ombre franche décalée en bas à droite, façon bande dessinée (0 = aucune)
     val shadowDp: Float = 0f,
+    val iconRing: Int = 0,         // cerne d'encre autour de la pastille de l'icône (0 = aucun)
+    val iconBurst: Int = 0,        // étoile de bande dessinée derrière l'icône, à la place de la pastille (0 = aucune)
+    /** Rangée : curseur hachuré à droite pour les lumières à intensité variable (fond du curseur, 0 = aucun). */
+    val bar: Int = 0,
+    val barFill: Int = 0,
+    val barInk: Int = 0,
+    /** Icône de bande dessinée : cernée de cette encre, avec une petite ombre franche (0 = icône simple). */
+    val iconInk: Int = 0,
 )
 
 /** Définition d'une skin. Les valeurs par défaut sont celles du style HomeKit. */
@@ -143,9 +151,23 @@ open class SkinDef(val key: String, private val frName: String) {
     open fun banner(ctx: Context): Drawable? = null
     open val hasBanner = false
     open val bannerInk get() = ink
+    /** Cadre du titre de l'écran (null : titre simple) ; [festive] : neige et bonnet de Noël. Son encre et son inclinaison. */
+    open fun titleBox(ctx: Context, festive: Boolean): Drawable? = null
+    open val titleInk get() = bannerInk
+    open val titleTilt = 0f
     /** Fond d'un bouton rond de l'en-tête ([active] : musique en cours, match en direct, minuterie) ; null : comme avant. */
     open fun headerButton(ctx: Context, active: Boolean): Drawable? = null
     open fun headerTint(active: Boolean) = if (active) accent else (bannerInk and 0x00FFFFFF) or (inkAlpha(0xE6) shl 24)
+    /**
+     * Bouton d'un outil du haut ([kind] : "playing", "scores", "timers", "lists", "music", "morning", "bell") ; par défaut
+     * le même pour tous. La bande dessinée donne sa couleur à chacun.
+     */
+    open fun headerButton(ctx: Context, active: Boolean, kind: String): Drawable? = headerButton(ctx, active)
+    open fun headerTint(active: Boolean, kind: String) = headerTint(active)
+    /** Icônes du haut cernées d'encre (bande dessinée). */
+    open val inkedHeaderIcons = false
+    /** Pastille d'alerte (notifications non lues) : fond et couleur du chiffre ; null = pastille rouge habituelle. */
+    open fun alertBadge(ctx: Context): Pair<Drawable, Int>? = null
     /** Petit compteur (listes, lecture en cours) : fond et texte. */
     open fun badge(ctx: Context): Pair<Drawable, Int> = roundRect(accent, ctx.dpf(10)) to onPrimary
     /** Cartouche des titres de cartes (null : titre simple), et son encre. */
@@ -163,6 +185,16 @@ open class SkinDef(val key: String, private val frName: String) {
     open fun burst(ctx: Context): Drawable? = null
     /** Contour d'encre du grand curseur (0 : aucun). */
     open val sliderInk = 0
+    /** Fond uni (avec la trame de points) à la place du thème et du fond d'écran : le thème ne se voit plus qu'au ruban. 0 = aucun. */
+    open val plainBackground = 0
+    /** Cartouche des titres de section (encadré crème penché), son encre et son inclinaison en degrés. */
+    open fun cartouche(ctx: Context): Drawable? = null
+    open val cartoucheInk get() = ink
+    open val cartoucheTilt = 0f
+    /** Ruban « Édition de Noël » à côté du titre de l'accueil : fond et encre (null = aucun ruban). */
+    open fun ribbon(ctx: Context, fill: Int): Drawable? = null
+    /** Accueil en couverture de magazine (titre en cartouche, numéro du jour, bulle, avatars, bandeau ATTENTION). */
+    open val cover = false
     /** Messages de la famille sur des cartes de la skin, plutôt que sur du papier jaune. */
     open val notesOnCards get() = gauges
 }
@@ -393,17 +425,20 @@ class CutDrawable(private val fill: Int, private val stroke: Int, private val st
  * Case de bande dessinée : fond, contour d'encre et ombre franche décalée en bas à droite. L'ombre est dessinée dans les
  * limites de la vue : la case est plus petite de [shadowPx] à droite et en bas.
  */
-class InkDrawable(private val fill: Int, private val ink: Int, private val strokePx: Float, private val radiusPx: Float, private val shadowPx: Float = 0f) : Drawable() {
+/** [centered] : la face est centrée dans la vue (l'ombre mord sur la marge), pour qu'une icône centrée tombe au milieu du rond. */
+class InkDrawable(private val fill: Int, private val ink: Int, private val strokePx: Float, private val radiusPx: Float, private val shadowPx: Float = 0f, private val centered: Boolean = false) : Drawable() {
     private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
     private val r = android.graphics.RectF()
     override fun draw(c: android.graphics.Canvas) {
         val b = bounds
         if (shadowPx > 0f) {
             paint.style = android.graphics.Paint.Style.FILL; paint.color = ink
-            r.set(b.left + shadowPx, b.top + shadowPx, b.right.toFloat(), b.bottom.toFloat()); c.drawRoundRect(r, radiusPx, radiusPx, paint)
+            val o = if (centered) shadowPx else 0f
+            r.set(b.left + shadowPx + o, b.top + shadowPx + o, b.right.toFloat(), b.bottom.toFloat()); c.drawRoundRect(r, radiusPx, radiusPx, paint)
         }
         val h = strokePx / 2f
-        r.set(b.left + h, b.top + h, b.right - shadowPx - h, b.bottom - shadowPx - h)
+        val o = if (centered) shadowPx else 0f
+        r.set(b.left + o + h, b.top + o + h, b.right - shadowPx - h, b.bottom - shadowPx - h)
         if (fill != 0) { paint.style = android.graphics.Paint.Style.FILL; paint.color = fill; c.drawRoundRect(r, radiusPx, radiusPx, paint) }
         if (strokePx > 0f) { paint.style = android.graphics.Paint.Style.STROKE; paint.strokeWidth = strokePx; paint.color = ink; c.drawRoundRect(r, radiusPx, radiusPx, paint) }
     }
@@ -510,7 +545,6 @@ private object ComicSkin : SkinDef("bd", "Bande dessinée") {
     private const val INK = 0xFF0B0D14.toInt()
     private const val POP = 0xFFEDB84A.toInt()
     private const val POP_INK = 0xFF16181D.toInt()
-    private const val GUT = 0xFF131A33.toInt()
     private const val SURF = 0xFF28325A.toInt()
     private const val SURF2 = 0xFF222B4F.toInt()
     private const val TEXT = 0xFFF1F3FA.toInt()
@@ -518,6 +552,9 @@ private object ComicSkin : SkinDef("bd", "Bande dessinée") {
     private const val CREAM = 0xFFFFF3C4.toInt()
     private const val EDGE = 0xFF8F9BC6.toInt()
     private const val DANGER = 0xFFFF9A90.toInt()
+    private const val PAGE = 0xFF1B2340.toInt()
+    private const val HI = 0xFF3A4780.toInt()
+    private const val ALERT = 0xFFC8102E.toInt()
 
     /** Polices embarquées (licence SIL OFL) ; celles du système si elles manquent. */
     private fun font(res: Int): Typeface? = try { App.instance.resources.getFont(res) } catch (_: Throwable) { null }
@@ -527,9 +564,12 @@ private object ComicSkin : SkinDef("bd", "Bande dessinée") {
     private fun ink(ctx: Context, fill: Int, radiusDp: Float, strokeDp: Float, shadowDp: Float = 0f) =
         InkDrawable(fill, INK, ctx.dpf(strokeDp), ctx.dpf(radiusDp), ctx.dpf(shadowDp))
 
-    override val tileRadius = 8f
-    override val tileH = 78
+    // Rangées comme dans le tableau de bord « Comic Book » de Home Assistant : deux colonnes, icône ronde, curseur hachuré.
+    override val tileRadius = 10f
+    override val tileMinW = 430
+    override val tileH = 64
     override val tileGap = 14
+    override val iconD = 42
     override val mediaRadius = 4f
     override val sliderRadius = 8f
     override val ink = TEXT
@@ -554,30 +594,50 @@ private object ComicSkin : SkinDef("bd", "Bande dessinée") {
     override fun card(ctx: Context, radius: Float): Drawable = ink(ctx, SURF, 4f, 3f, 6f)
     override fun panelBg(ctx: Context, radius: Float): Drawable = ink(ctx, SURF, 4f, 3f, 6f)
     override fun softRect(ctx: Context, radius: Float): Drawable = ink(ctx, SURF2, 4f, 2f)
+    // Pastilles en cartouches de BD : crème au repos, dorées quand quelque chose est allumé, rouges pour une alerte.
     override fun chip(ctx: Context, level: Int): Pair<Drawable, Int> = when (level) {
-        2 -> ink(ctx, DANGER, 4f, 2.5f, 3f) to POP_INK
-        1 -> ink(ctx, POP, 4f, 2.5f, 3f) to POP_INK
-        else -> ink(ctx, SURF, 4f, 2.5f) to TEXT
+        2 -> ink(ctx, ALERT, 3f, 2.5f, 3f) to 0xFFFFFFFF.toInt()
+        1 -> ink(ctx, POP, 3f, 2.5f, 3f) to POP_INK
+        else -> ink(ctx, CREAM, 3f, 2.5f, 3f) to POP_INK
     }
     override fun chipColored(ctx: Context, color: Int): Pair<Drawable, Int> = ink(ctx, a(color, 0xFF), 4f, 2.5f, 3f) to HomeExtras.textOn(color)
     override fun pill(ctx: Context, selected: Boolean): Pair<Drawable, Int> =
         if (selected) ink(ctx, POP, 9f, 2f, 2f) to POP_INK else ink(ctx, SURF, 9f, 2f) to TEXT
-    override fun tile(active: Boolean, accent: Int): TileLook =
-        if (active) TileLook(fill = POP, stroke = INK, strokeDp = 2.5f, shadow = INK, shadowDp = 4f, iconCircle = POP_INK, iconTint = POP, name = POP_INK, status = 0xFF3D3420.toInt())
-        else TileLook(fill = SURF2, stroke = INK, strokeDp = 2.5f, shadow = INK, shadowDp = 4f, iconCircle = a(EDGE, 0x33), iconTint = MUTED, name = TEXT, status = MUTED)
+    // La rangée reste bleu nuit ; allumé, l'icône passe dans une étoile dorée (comme le tableau de bord de Home Assistant).
+    override fun tile(active: Boolean, accent: Int): TileLook = TileLook(
+        fill = SURF, stroke = INK, strokeDp = 2.5f, shadow = INK, shadowDp = 4f,
+        iconCircle = if (active) 0 else HI, iconRing = INK, iconBurst = if (active) POP else 0, iconScale = if (active) 0.56f else 0.6f,
+        iconTint = if (active) 0xFFFFFFFF.toInt() else CREAM, name = TEXT, status = MUTED,
+        bar = PAGE, barFill = POP, barInk = INK, iconInk = INK)
 
-    // La gouttière garde le dégradé du thème (automne, Noël, Saint-Valentin…), à peine teinté du bleu nuit de Harfang :
-    // ses couleurs, ses motifs et sa salutation restent ceux du thème.
-    override fun bgColors(colors: IntArray) = IntArray(colors.size) { Skin.mix(colors[it], GUT, 0.85f) }
-    override val decorAlpha = 58
+    // Fond de page du tableau de bord : bleu nuit uni sous la trame de points, quel que soit le thème ;
+    // le thème (Noël, automne…) se montre par le ruban de l'accueil et la salutation.
+    override val plainBackground = PAGE
     override val dots = 0x12FFFFFF
     override val photoVeil = 0xB3000000.toInt()
 
-    override fun banner(ctx: Context): Drawable = ink(ctx, POP, 4f, 3f, 5f)
+    // Pas de bandeau plein : comme sur la couverture du tableau de bord de Home Assistant, le titre est un cartouche doré
+    // penché sur la page bleu nuit, et l'heure se lit en blanc.
     override val hasBanner = true
-    override val bannerInk get() = POP_INK
+    override val bannerInk get() = TEXT
+    override fun titleBox(ctx: Context, festive: Boolean): Drawable = TitleBoxDrawable(POP, INK, ctx.dpf(3f), ctx.dpf(4f), festive, ctx.resources.displayMetrics.density)
+    override val titleInk get() = POP_INK
+    override val titleTilt = -1.5f
     override fun headerButton(ctx: Context, active: Boolean): Drawable = InkDrawable(if (active) POP_INK else CREAM, POP_INK, ctx.dpf(2.5f), ctx.dpf(40f))
     override fun headerTint(active: Boolean) = if (active) POP else POP_INK
+    // Chaque icône du haut a la couleur de son objet (cloche dorée, note noire, soleil jaune…), cernée d'encre, sur un
+    // bouton crème ; actif (minuterie en cours, musique qui joue, match en direct), le bouton passe au bleu ciel.
+    private val TOOL_COLORS = mapOf("playing" to 0xFF2E3340.toInt(), "scores" to 0xFFE8B020.toInt(), "timers" to 0xFFB8C0CC.toInt(),
+        "lists" to 0xFF3FAE5A.toInt(), "music" to POP_INK, "morning" to 0xFFFFC61A.toInt(), "bell" to 0xFFD9A21E.toInt())
+    private const val ACTIVE_TOOL = 0xFF7EC8F0.toInt()
+    override fun headerButton(ctx: Context, active: Boolean, kind: String): Drawable {
+        if (kind !in TOOL_COLORS) return headerButton(ctx, active)
+        return InkDrawable(if (active) ACTIVE_TOOL else CREAM, POP_INK, ctx.dpf(2.5f), ctx.dpf(40f), ctx.dpf(2.5f), centered = true)
+    }
+    override fun headerTint(active: Boolean, kind: String): Int = TOOL_COLORS[kind] ?: headerTint(active)
+    override val inkedHeaderIcons = true
+    /** Pastille rouge cernée d'encre, chiffre blanc (notifications). */
+    override fun alertBadge(ctx: Context): Pair<Drawable, Int> = InkDrawable(0xFFC8102E.toInt(), POP_INK, ctx.dpf(2f), ctx.dpf(10f)) to 0xFFFFFFFF.toInt()
     override fun badge(ctx: Context): Pair<Drawable, Int> = InkDrawable(POP_INK, POP_INK, ctx.dpf(2f), ctx.dpf(10f)) to POP
     override fun caption(ctx: Context): Drawable = ink(ctx, CREAM, 0f, 2.5f)
     override val captionInk get() = POP_INK
@@ -590,6 +650,11 @@ private object ComicSkin : SkinDef("bd", "Bande dessinée") {
     override val sectionColor = POP
     override fun burst(ctx: Context): Drawable = BurstDrawable(POP, INK, ctx.dpf(2.5f))
     override val sliderInk = INK
+    override fun cartouche(ctx: Context): Drawable = ink(ctx, CREAM, 3f, 2.5f, 3f)
+    override val cartoucheInk get() = POP_INK
+    override val cartoucheTilt = -1.2f
+    override fun ribbon(ctx: Context, fill: Int): Drawable = ink(ctx, fill, 0f, 2.5f, 3f)
+    override val cover = true
     override val dialogOnSheet = true
     override val notesOnCards get() = true
 }
@@ -722,6 +787,10 @@ object Skin {
     fun headerFg(alpha: Int): Int = (cur.bannerInk and 0x00FFFFFF) or (cur.inkAlpha(alpha) shl 24)
     fun headerButton(ctx: Context, active: Boolean) = cur.headerButton(ctx, active)
     fun headerTint(active: Boolean) = cur.headerTint(active)
+    fun headerButton(ctx: Context, active: Boolean, kind: String) = cur.headerButton(ctx, active, kind)
+    fun headerTint(active: Boolean, kind: String) = cur.headerTint(active, kind)
+    val inkedHeaderIcons get() = cur.inkedHeaderIcons
+    fun alertBadge(ctx: Context) = cur.alertBadge(ctx)
     fun badge(ctx: Context) = cur.badge(ctx)
     fun caption(ctx: Context) = cur.caption(ctx)
     val captionInk get() = cur.captionInk
@@ -733,6 +802,15 @@ object Skin {
     val railGap get() = cur.railGap
     fun burst(ctx: Context) = cur.burst(ctx)
     val sliderInk get() = cur.sliderInk
+    val plainBackground get() = cur.plainBackground
+    fun cartouche(ctx: Context) = cur.cartouche(ctx)
+    val cartoucheInk get() = cur.cartoucheInk
+    val cartoucheTilt get() = cur.cartoucheTilt
+    fun ribbon(ctx: Context, fill: Int) = cur.ribbon(ctx, fill)
+    fun titleBox(ctx: Context, festive: Boolean) = cur.titleBox(ctx, festive)
+    val titleInk get() = cur.titleInk
+    val titleTilt get() = cur.titleTilt
+    val cover get() = cur.cover
     val notesOnCards get() = cur.notesOnCards
     /** Les pastilles vont sous l'en-tête : tableau de bord (voyants pleine largeur) ou bandeau (BD). */
     val chipsBelow get() = cur.gauges || cur.hasBanner

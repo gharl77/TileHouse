@@ -80,7 +80,11 @@ class LiveActivity : Activity() {
 
         root.addView(label(22f, Color.WHITE, true, intent.getStringExtra(EXTRA_NAME) ?: "").apply {
             setShadowLayer(8f, 0f, 0f, Color.BLACK)
-        }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(28), dp(24), 0, 0) })
+        }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(28), dp(if (Skin.cover) 66 else 24), 0, 0) })
+        // Bande dessinée : cartouche « En direct ! » au-dessus du nom de la caméra.
+        if (Skin.cover) root.addView(bangers(20f, 0xFF16181D.toInt(), tr("En direct !")).apply {
+            background = Skin.cartouche(this@LiveActivity); setPadding(dp(12), dp(4), dp(15), dp(7)); rotation = -2f
+        }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(24), dp(20), 0, 0) })
 
         status = label(16f, Color.WHITE, text = tr("Connexion au flux…")).apply {
             setPadding(dp(14), dp(6), dp(14), dp(6))

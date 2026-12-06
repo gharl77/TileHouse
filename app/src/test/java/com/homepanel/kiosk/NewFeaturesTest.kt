@@ -399,8 +399,8 @@ class NewFeaturesTest {
     }
 
     @Test fun sectionKeysAreKnown() {
-        assertEquals(15, SECTIONS.size); assertEquals(SECTIONS.size, SECTIONS.distinct().size)
-        assertTrue(listOf("lists", "music", "weather", "agenda").all { it in SECTIONS })
+        assertEquals(16, SECTIONS.size); assertEquals(SECTIONS.size, SECTIONS.distinct().size)
+        assertTrue(listOf("lists", "music", "weather", "agenda", "morning", "bell").all { it in SECTIONS })
     }
 
     @Test fun railPages() {

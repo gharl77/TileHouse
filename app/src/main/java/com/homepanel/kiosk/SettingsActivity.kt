@@ -173,15 +173,25 @@ class SettingsActivity : Activity(), HaClient.Listener {
             Triple("weather", R.drawable.ic_globe, tr("Météo")), Triple("agenda", R.drawable.ic_clock, tr("Agenda")),
             Triple("shortcuts", R.drawable.ic_play, tr("Raccourcis")),
             Triple("trackers", R.drawable.ic_outlet, tr("Appareils suivis")), Triple("birthdays", R.drawable.ic_star, tr("Anniversaires")), Triple("notes", R.drawable.ic_chat, tr("Messages pour la famille")), Triple("favorites", R.drawable.ic_star, tr("Favoris de l'accueil")), Triple("previews", R.drawable.ic_list, tr("Aperçus des outils")),
-            Triple("cameras", R.drawable.ic_camera, tr("Caméras de l'accueil")), Triple("energy", R.drawable.ic_bolt, tr("Électricité")),
-            Triple("scores", R.drawable.ic_trophy, tr("Pointage")), Triple("timers", R.drawable.ic_timer, tr("Minuteries")),
-            Triple("lists", R.drawable.ic_list, tr("Listes d'épicerie et de tâches")), Triple("music", R.drawable.ic_music, tr("Musique")),
-            Triple("morning", R.drawable.ic_morning, tr("Ce matin")))
+            Triple("cameras", R.drawable.ic_camera, tr("Caméras de l'accueil")), Triple("energy", R.drawable.ic_bolt, tr("Électricité")))
         for ((key, icon, title) in sectionRows) sections.addRow(settingRow(icon, Ui.TEAL, title, trailing = toggle(cfg.shows(key)) { on ->
             cfg.hiddenSections = if (on) cfg.hiddenSections - key else cfg.hiddenSections + key
             app.notifyConfigChanged()
         }))
         homePage.addView(footnote(tr("Une section masquée garde ses réglages : elle revient telle quelle quand vous la réactivez.")))
+
+        // Les outils du haut, à côté de l'heure : chacun peut être retiré (avec sa carte ou son aperçu sur l'accueil).
+        homePage.addView(groupLabel(tr("Boutons du haut")))
+        val tools = Card(this).also { homePage.addView(it) }
+        for ((key, icon, title) in listOf(
+            Triple("scores", R.drawable.ic_trophy, tr("Pointage")), Triple("timers", R.drawable.ic_timer, tr("Minuteries")),
+            Triple("lists", R.drawable.ic_list, tr("Listes d'épicerie et de tâches")), Triple("music", R.drawable.ic_music, tr("Musique")),
+            Triple("morning", R.drawable.ic_morning, tr("Ce matin")), Triple("bell", R.drawable.ic_bell, tr("Notifications"))))
+            tools.addRow(settingRow(icon, Ui.TEAL, title, trailing = toggle(cfg.shows(key)) { on ->
+                cfg.hiddenSections = if (on) cfg.hiddenSections - key else cfg.hiddenSections + key
+                app.notifyConfigChanged()
+            }))
+        homePage.addView(footnote(tr("Retirer un bouton retire aussi sa carte ou son aperçu sur l'accueil. Sans la cloche, les notifications s'affichent toujours quand elles arrivent.")))
 
         homePage.addView(groupLabel(tr("Aperçus des outils")))
         val prev = Card(this).also { homePage.addView(it) }
@@ -224,9 +234,9 @@ class SettingsActivity : Activity(), HaClient.Listener {
 
         screenPage.addView(groupLabel(tr("Écran de veille")))
         val saver = Card(this).also { screenPage.addView(it) }
-        val styleKeys = listOf("clock", "radar", "photos", "black")
+        val styleKeys = listOf("clock", "city", "radar", "photos", "black")
         saver.addRow(settingRow(R.drawable.ic_clock, Ui.BLUE, tr("Écran de veille"), trailing = choice(
-            listOf(tr("Heure et météo"), tr("Radar"), tr("Cadre photo"), tr("Écran noir")), styleKeys.indexOf(cfg.dimStyle).coerceAtLeast(0)) {
+            listOf(tr("Heure et météo"), tr("Ville la nuit (BD)"), tr("Radar"), tr("Cadre photo"), tr("Écran noir")), styleKeys.indexOf(cfg.dimStyle).coerceAtLeast(0)) {
             cfg.dimStyle = styleKeys[it]; app.notifyConfigChanged(); updatePhotoRow()
         }))
         // Cadre photo : album Immich (adresse et clé API sur la page web)

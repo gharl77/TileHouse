@@ -54,7 +54,7 @@ internal fun MainActivity.showChipDetail(room: Room, chip: Present.Chip) {
     val box = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(28), dp(22), dp(28), dp(22))
-        background = roundRect(Skin.panel, dpf(22))
+        background = Skin.panelBg(this@showChipDetail, dpf(22))
         minimumWidth = dp(460)
     }
     box.addView(label(20f, Skin.ink, true, room.name).apply { setPadding(0, 0, 0, dp(12)) })
@@ -158,6 +158,7 @@ internal fun MainActivity.updateChips(room: Room?, only: Set<String>? = null, ac
     // Tableau de bord : les alertes rouges de la maison allument le voyant d'alerte principal.
     if (Skin.gauges && activeOnly && room != null) updateCaution(chips.filter { it.level == 2 }.map { it.text }.toSet())
     chipsView.visibility = if (split) View.GONE else View.VISIBLE
+    if (room != null && !activeOnly) roomLineView?.let { v -> Cover.roomLine(room.entities.map { it.id }, app.ha.states)?.let { if (v.text != it) v.text = it } }
     if (chips == lastChips && chipsRoom === room && !split) return
     lastChips = chips; chipsRoom = room
     chipsView.removeAllViews()
@@ -168,6 +169,8 @@ internal fun MainActivity.updateChips(room: Room?, only: Set<String>? = null, ac
         isClickable = true
         setOnClickListener { before(); if (c.entity != null) room?.find(c.entity)?.let { re -> if (!haOffline()) openDetail(re, room) } else if (c.kind == "wx") showWeatherAlerts() else if (c.kind == "wear") showWear() else if (c.kind == "tracker") Unit else if (c.kind == "battery") showBatteries() else if (c.kind == "offline") showOffline() else if (c.kind == "energy" || c.kind == "peak") showEnergy() else room?.let { showChipDetail(it, c) } }
     }
+    // Bande dessinée : la première alerte rouge de la maison passe dans le bandeau « Attention ! » de la couverture.
+    if (Skin.cover && activeOnly && room != null) updateCoverAlert(chips.filter { it.level == 2 }) { c -> chip(c).performClick() }
     if (split) { updatePriorityHeader(chips) { c, close -> chip(c, close) }; return }
     for (c in shown) chipsView.addView(chip(c))
     if (Skin.chipRows != Int.MAX_VALUE) {
@@ -213,7 +216,7 @@ internal fun MainActivity.showSheet(d: android.app.Dialog, box: View) {
 }
 
 /** Fenêtre de lecture (texte long, défilant). */
-internal fun MainActivity.showReader(title: String, body: CharSequence, footer: ((android.app.Dialog) -> View)? = null) {
+internal fun MainActivity.showReader(title: String, body: CharSequence, burst: String? = null, footer: ((android.app.Dialog) -> View)? = null) {
     val d = android.app.Dialog(this)
     d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
     val box = LinearLayout(this).apply {
@@ -221,7 +224,14 @@ internal fun MainActivity.showReader(title: String, body: CharSequence, footer: 
         setPadding(dp(30), dp(24), dp(30), dp(24))
         background = Skin.panelBg(this@showReader, dpf(22))
     }
-    box.addView(label(22f, Skin.ink, true, title).apply { setPadding(0, 0, 0, dp(12)) })
+    val head = label(22f, Skin.ink, true, title).apply { setPadding(0, 0, 0, dp(12)) }
+    // Bande dessinée : une étoile à côté du titre (« À plat ! » pour les piles faibles).
+    if (burst != null && Skin.cover) box.addView(LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
+        addView(head)
+        addView(bangers(15f, 0xFF16181D.toInt(), burst).apply { background = Skin.burst(this@showReader); setPadding(dp(16), dp(12), dp(16), dp(12)); rotation = 8f },
+            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(14); bottomMargin = dp(10) })
+    }) else box.addView(head)
     // La fenêtre prend la hauteur du texte (jusqu'à 70 % de l'écran), au lieu d'une grande fenêtre presque vide.
     box.addView(MaxHeightScrollView(this, (resources.displayMetrics.heightPixels * 0.7f).toInt()).apply {
         addView(label(16f, Skin.fg(0xE6)).apply { text = body; setLineSpacing(0f, 1.15f) })

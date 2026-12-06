@@ -44,6 +44,7 @@ internal fun MainActivity.showHome() {
     backBtn.visibility = View.GONE
     subtitleView.visibility = View.VISIBLE
     updateHomeHeader()
+    addCover()
 
     // Anniversaire du jour, puis messages pour la famille, tout en haut
     addBirthdayBanner()
@@ -57,8 +58,9 @@ internal fun MainActivity.showHome() {
 
     updateRail()
     // Navigation latérale : les pièces sont dans le rail, l'accueil ne les répète pas.
-    if (cfg.sideNav) { addHomeExtras(); if (System.currentTimeMillis() - homeDataAt > 10 * 60_000L) loadHomeData(); return }
+    if (cfg.sideNav) { addHomeExtras(); addCredits(); if (System.currentTimeMillis() - homeDataAt > 10 * 60_000L) loadHomeData(); return }
     addFloorSections()
+    addCredits()
     if (System.currentTimeMillis() - homeDataAt > 10 * 60_000L) loadHomeData()
 }
 
@@ -133,6 +135,7 @@ internal fun MainActivity.addHomeCameras() {
         for (re in cams) {
             val v = CameraTileView(this)
             v.name = Present.displayName(re, app.ha.states[re.id], "")
+            v.caption = meanwhile(re.id)
             v.setOnClickListener { openLive(re, HOME_SHELF) }
             grid.addView(v)
             cameraTiles.add(re.id, v)
@@ -149,7 +152,7 @@ internal fun MainActivity.addHomeFavorites() {
     if (favs.isNotEmpty()) {
         content.addView(sectionLabel(tr("Favoris")).apply {
             // Une étoile jaune devant le titre.
-            getDrawable(R.drawable.ic_star)?.mutate()?.let { d -> d.setBounds(0, 0, dp(20), dp(20)); d.setTint(0xFFFFC107.toInt()); setCompoundDrawables(d, null, null, null); compoundDrawablePadding = dp(8) }
+            getDrawable(R.drawable.ic_star)?.mutate()?.let { d -> d.setBounds(0, 0, dp(20), dp(20)); d.setTint(if (Skin.cover) Skin.cartoucheInk else 0xFFFFC107.toInt()); setCompoundDrawables(d, null, null, null); compoundDrawablePadding = dp(8) }
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(2), dp(16), 0, dp(10))
         })
@@ -485,6 +488,14 @@ internal fun MainActivity.nowPlayingCard(e: EntityState): View {
     // La colonne prend la hauteur de son contenu (au moins celle de l'affiche) : les boutons ne sont jamais coupés.
     col.minimumHeight = ph
     card.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(16) })
+    // Bande dessinée : une étoile « En ondes ! » sur la carte de ce qui joue.
+    if (Skin.cover && e.state == "playing") return FrameLayout(this).apply {
+        clipChildren = false; clipToPadding = false; setPadding(0, dp(12), 0, 0)
+        addView(card, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        addView(bangers(14f, 0xFF16181D.toInt(), tr("En ondes !")).apply {
+            background = Skin.burst(this@nowPlayingCard); setPadding(dp(16), dp(12), dp(16), dp(12)); rotation = 8f
+        }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, android.view.Gravity.TOP or android.view.Gravity.END).apply { topMargin = -dp(14); marginEnd = dp(14) })
+    }
     return card
 }
 
@@ -568,11 +579,12 @@ internal fun MainActivity.showPlayingPosters(players: List<EntityState>) {
 }
 
 internal fun MainActivity.updateHomeHeader() {
-    val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-    titleView.text = Themes.greeting(cfg, h)
-    val p = HomeText.presence(cfg.persons, app.ha.states)
+    titleView.text = homeTitle()
+    // Couverture : les avatars disent qui est là, la salutation est dans la bulle.
+    val p = if (Skin.cover) "" else HomeText.presence(cfg.persons, app.ha.states)
     subtitleView.text = p
     subtitleView.visibility = if (p.isEmpty()) View.GONE else View.VISIBLE
+    updateCover()
     // Vue d'ensemble : seulement ce qui est allumé, déverrouillé ou ouvert.
     val st = app.ha.states
     updateChips(homeRoom(), only = setOf("light", "lock", "door", "window", "cover", "smoke"), activeOnly = true,
@@ -653,7 +665,7 @@ internal fun MainActivity.showRadar() {
 internal fun MainActivity.showBatteries() {
     val t = lowBatteries.joinToString("<br>") { "• " + android.text.Html.escapeHtml(it.name) + "  —  <b>" + (if (it.pct < 0) tr("faible") else "${it.pct} %") + "</b>" }
     @Suppress("DEPRECATION")
-    showReader(tr("Piles faibles"), android.text.Html.fromHtml(t + "<br><br><small>" + tr("Seuil :") + " ${cfg.batteryLow} %. " + tr("Les téléphones et tablettes ne sont pas comptés.") + "</small>"))
+    showReader(tr("Piles faibles"), android.text.Html.fromHtml(t + "<br><br><small>" + tr("Seuil :") + " ${cfg.batteryLow} %. " + tr("Les téléphones et tablettes ne sont pas comptés.") + "</small>"), burst = tr("À plat !"))
 }
 
 internal fun MainActivity.showOffline() {
@@ -725,7 +737,7 @@ internal fun MainActivity.updateMorningButton() {
 }
 
 internal fun MainActivity.refreshMorningDot() {
-    val visible = cfg.isMorningNow() && HomeExtras.hasMorning(cfg.morningSources, app.ha.states)
+    val visible = cfg.shows("morning") && cfg.isMorningNow() && HomeExtras.hasMorning(cfg.morningSources, app.ha.states)
     val read = getSharedPreferences("notices", android.content.Context.MODE_PRIVATE).getInt("morning_read", 0)
     morningButton.set(visible, visible && read != HomeExtras.morningHash(cfg.morningSources, app.ha.states))
 }

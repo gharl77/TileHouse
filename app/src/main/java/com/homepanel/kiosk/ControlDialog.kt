@@ -366,7 +366,7 @@ class ControlDialog(private val act: Activity, private val id: String, title: St
                 }
             }
         }
-        powerBtn?.background = oval(if (Present.active(e)) Present.accent(e) else Skin.soft)
+        powerBtn?.let { styleRound(it, if (Present.active(e)) Present.accent(e) else Skin.soft, Skin.ink) }
         volume?.let { v -> if (!v.dragging) v.value = ((e?.attrs?.dbl("volume_level") ?: 0.0) * 100).toFloat() }
         playBtn?.setImageResource(if (e?.state == "playing") R.drawable.ic_pause else R.drawable.ic_play)
         cover?.let { v -> if (!v.dragging) v.value = Present.coverPosition(e).toFloat() }
@@ -377,7 +377,7 @@ class ControlDialog(private val act: Activity, private val id: String, title: St
             val on = when (st) { "cleaning" -> "start"; "paused" -> "pause"; "idle" -> "stop"; "returning", "docked" -> "return_to_base"; else -> "" }
             for ((b, svc) in vacButtons) {
                 val sel = svc == on
-                b.background = oval(if (sel) Present.accent(e) else Skin.soft)
+                styleRound(b, if (sel) Present.accent(e) else Skin.soft, Skin.ink)
             }
             vacStartLabel?.text = if (st == "paused") tr("Reprendre") else tr("Démarrer")
         }

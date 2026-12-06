@@ -61,43 +61,129 @@ class SkinTest {
         for (k in Skin.keys) {
             Skin.use(k)
             assertTrue(k, Skin.tileH >= Skin.iconD + 2 * 8)
-            assertTrue(k, Skin.tileMinW in 120..400)
+            assertTrue(k, Skin.tileMinW in 120..480) // les rangées de la bande dessinée sont larges : deux par ligne
             assertTrue(k, Skin.textScale in 0.8f..1.5f)
         }
     }
 
-    private fun hue(c: Int): Float? {
-        val r = ((c shr 16) and 0xFF) / 255f; val g = ((c shr 8) and 0xFF) / 255f; val b = (c and 0xFF) / 255f
-        val mx = max(r, max(g, b)); val mn = min(r, min(g, b)); val d = mx - mn
-        if (mx == 0f || d / mx < 0.25f) return null // presque gris : pas de teinte à garder
-        val h = when (mx) { r -> ((g - b) / d) % 6f; g -> (b - r) / d + 2f; else -> (r - g) / d + 4f } * 60f
-        return (h + 360f) % 360f
-    }
 
     /**
-     * La bande dessinée garde les thèmes (automne, hiver, Noël, Saint-Valentin…) : la gouttière prend leur teinte, reste
-     * assez sombre pour le texte, et leurs motifs restent visibles, avec la trame de points par-dessus le dégradé.
+     * La bande dessinée suit le tableau de bord « Comic Book » de Home Assistant : page bleu nuit à points quel que soit le
+     * thème, qui ne se montre plus que par le ruban de la couverture (« Édition de Noël »…).
      */
-    @Test fun comicBookKeepsTheThemes() {
+    @Test fun comicBookLooksLikeTheHaDashboard() {
         Skin.use("bd")
-        assertTrue("motifs du thème trop pâles", Skin.decorAlpha >= 40); assertTrue("trame de points absente", Skin.dots != 0)
-        for (t in Themes.all) {
-            val bg = Skin.bgColors(t.colors)
-            assertEquals(t.colors.size, bg.size)
-            for ((i, c) in t.colors.withIndex()) {
-                assertTrue("${t.key} : texte illisible sur la gouttière", contrast(Skin.ink, bg[i]) >= 7.0)
-                val before = hue(c) ?: continue; val after = hue(bg[i]) ?: continue
-                val diff = minOf(kotlin.math.abs(before - after), 360f - kotlin.math.abs(before - after))
-                assertTrue("${t.key} : la teinte du thème se perd (${before.toInt()}° → ${after.toInt()}°)", diff <= 35f)
-            }
-        }
-        // Les autres skins n'ont ni bandeau, ni trame, ni cartouches.
-        for (k in Skin.keys - "bd") { Skin.use(k); assertTrue(k, !Skin.hasBanner && Skin.dots == 0 && Skin.titleFace == null) }
+        assertTrue("fond uni absent", Skin.plainBackground != 0 && opaque(Skin.plainBackground))
+        assertTrue("trame de points absente", Skin.dots != 0)
+        assertTrue("texte illisible sur la page", contrast(Skin.ink, Skin.plainBackground) >= 7.0)
+        assertTrue("cartouche illisible", contrast(Skin.cartoucheInk, 0xFFFFF3C4.toInt()) >= 7.0)
+        assertTrue(Skin.cover)
+        val row = Skin.tile(true, 0)
+        assertTrue("l'icône allumée n'est pas dans l'étoile", row.iconBurst != 0 && row.bar != 0)
+        for (t in Themes.all) assertTrue(t.key, Cover.edition(t).isNotBlank() && !Cover.edition(t).contains("SPÉCIALE"))
+        // Les autres skins n'ont ni bandeau, ni trame, ni cartouches, ni couverture.
+        for (k in Skin.keys - "bd") { Skin.use(k); assertTrue(k, !Skin.hasBanner && Skin.dots == 0 && Skin.titleFace == null && !Skin.cover && Skin.plainBackground == 0) }
+    }
+
+    @Test fun coverIssueAndInitials() {
+        val c = java.util.Calendar.getInstance().apply { set(2026, java.util.Calendar.DECEMBER, 6) }
+        assertTrue(Cover.issue(c), Cover.issue(c).startsWith("N° 340 · ") && Cover.issue(c).endsWith("2026"))
+        assertEquals("L", Cover.initial(" léa"))
+        assertEquals("?", Cover.initial(""))
+        assertEquals("Les Érables", Cover.house("  Les Érables "))
+        assertEquals("", Cover.edition(null))
+        assertTrue(Cover.festive("noel") && !Cover.festive("automne") && !Cover.festive(null))
+        // Ruban : rouge de Noël et texte blanc ; texte foncé sur les rubans clairs.
+        assertEquals(0xFFC8102E.toInt() to 0xFFFFFFFF.toInt(), Cover.ribbonColors("noel"))
+        assertEquals(0xFF16181D.toInt(), Cover.ribbonColors("halloween").second)
+    }
+
+    private fun st(id: String, state: String, vararg attrs: Pair<String, Any>) =
+        EntityState(id, state, org.json.JSONObject().apply { for ((k, v) in attrs) put(k, v) })
+
+    @Test fun stickersAndBubbles() {
+        assertEquals("Ouvert !", Cover.sticker(st("binary_sensor.porte_cote", "on", "device_class" to "door"))?.text)
+        assertEquals(null, Cover.sticker(st("binary_sensor.porte_cote", "off", "device_class" to "door")))
+        assertEquals(null, Cover.sticker(st("binary_sensor.mouvement", "on", "device_class" to "motion")))
+        assertTrue(Cover.sticker(st("lock.entree", "unlocked"))!!.stamp)
+        assertEquals(null, Cover.sticker(st("cover.store", "open", "device_class" to "blind")))
+        assertEquals("Zzz…", Cover.sticker(st("vacuum.robot", "docked"))?.text)
+        assertTrue(Cover.sticker(st("vacuum.robot", "error"))!!.alert)
+        assertEquals("Léa n'est pas là", Cover.whereabouts("Léa", false, "cuisine"))
+        assertEquals("Hugo est là ! (bureau)", Cover.whereabouts("Hugo", true, "bureau"))
+        assertEquals("", Cover.room("home")); assertEquals("salle de jeux", Cover.room("salle_de_jeux"))
+        // Cartouche du haut d'une pièce : présence et lumières ; rien si la pièce n'a ni l'une ni les autres.
+        val room = mapOf(
+            "binary_sensor.mvt" to st("binary_sensor.mvt", "on", "device_class" to "motion"),
+            "light.a" to st("light.a", "on"), "light.b" to st("light.b", "on"), "light.c" to st("light.c", "off"))
+        assertEquals("Pendant ce temps… quelqu'un est là · 2 lumières allumées", Cover.roomLine(room.keys.toList(), room))
+        assertEquals("Pendant ce temps… tout est éteint", Cover.roomLine(listOf("light.c"), room))
+        assertEquals(null, Cover.roomLine(listOf("switch.x"), room))
+    }
+
+    @Test fun avatarPhotosAndPhoneBattery() {
+        val states = mapOf(
+            "person.lea" to st("person.lea", "home", "friendly_name" to "Léa", "device_trackers" to org.json.JSONArray().put("device_tracker.tel_lea")),
+            "sensor.tel_lea_battery_level" to st("sensor.tel_lea_battery_level", "12"),
+            "sensor.tel_lea_battery_state" to st("sensor.tel_lea_battery_state", "discharging"),
+            "sensor.lea_presence" to st("sensor.lea_presence", "cuisine", "friendly_name" to "Léa Presence"),
+        )
+        // Un capteur de présence prend la personne du même prénom ; un choix fait dans la page web l'emporte.
+        assertEquals("person.lea", Avatars.personFor("sensor.lea_presence", "Léa", org.json.JSONObject(), states))
+        assertEquals("person.hugo", Avatars.personFor("sensor.lea_presence", "Léa", org.json.JSONObject().put("sensor.lea_presence", "person.hugo"), states))
+        assertEquals(12, Avatars.lowBattery(states["person.lea"], states))
+        val charging = states + ("sensor.tel_lea_battery_state" to st("sensor.tel_lea_battery_state", "charging"))
+        assertEquals(null, Avatars.lowBattery(charging["person.lea"], charging))
+        // La tablette doit suivre la personne choisie et les piles de son téléphone, sinon elle ne voit pas la photo.
+        val w = Avatars.wanted(listOf("sensor.lea_presence"), org.json.JSONObject().put("sensor.lea_presence", "person.lea"), states)
+        assertTrue(w.toString(), w.containsAll(listOf("person.lea", "device_tracker.tel_lea", "sensor.tel_lea_battery_level")))
+        assertEquals("person.lea", Avatars.guess(" Léa "))
+        assertEquals("person.marie_eve", Avatars.guess("Marie-Ève"))
+        val clean = Avatars.clean(org.json.JSONObject().put("a", "upload").put("b", "person.x").put("c", "http://ailleurs"))
+        assertEquals(setOf("a", "b"), clean.keys().asSequence().toSet())
+    }
+
+    @Test fun nightCityAndComicArt() {
+        // Lune : nouvelle le 6 janvier 2000 à 18 h 14 UTC, pleine le 21 janvier 2000 vers 4 h 40 UTC.
+        assertTrue(City.moonAge(947182440000L) < 0.001)
+        val full = City.moonAge(948429600000L)
+        assertTrue("$full", full in 0.47..0.53 && City.moonLit(full) > 0.98)
+        assertEquals("BRRR !", City.weatherSound("cloudy", -5.0))
+        assertEquals("PLIC PLOC !", City.weatherSound("rainy", 4.0))
+        assertEquals(null, City.weatherSound("sunny", 18.0))
+        val rooms = listOf(Room("a", "Salon", null).apply { entities.add(RoomEntity("light.a")); entities.add(RoomEntity("light.b")) })
+        val st = mapOf("light.a" to st("light.a", "on"), "light.b" to st("light.b", "off"))
+        assertEquals(1, City.lightsOn(rooms, st))
+        // Illustrations des pièces : d'après le nom ; une pièce au prénom d'un enfant devient sa chambre.
+        assertEquals(R.drawable.room_c_sofa, HomeText.roomArt("Salon"))
+        assertEquals(R.drawable.room_c_bed, HomeText.roomArt("Parents"))
+        assertEquals(R.drawable.room_c_guest, HomeText.roomArt("Chambre d'amis"))
+        assertEquals(R.drawable.room_c_stairs, HomeText.roomArt("Sous-sol"))
+        assertEquals(R.drawable.room_c_dining, HomeText.roomArt("Salle à manger"))
+        assertEquals(R.drawable.room_c_bed_kids, HomeText.roomArt("Hugo", setOf("Léa", "Hugo")))
+        assertEquals(R.drawable.room_c_home, HomeText.roomArt("Atelier"))
+        assertEquals(R.drawable.wx_c_moon, HomeText.weatherArt("sunny", night = true))
     }
 
     @Test fun mixBlendsChannels() {
         assertEquals(0xFF000000.toInt(), Skin.mix(0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0f))
         assertEquals(0xFFFFFFFF.toInt(), Skin.mix(0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 1f))
         assertEquals(0xFF7F7F7F.toInt(), Skin.mix(0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0.5f))
+    }
+
+    @Test fun holidayWishOnlyOnTheDay() {
+        fun day(y: Int, m: Int, d: Int) = java.util.GregorianCalendar(y, m - 1, d, 9, 30)
+        assertEquals(19, Themes.daysUntil("noel", day(2026, 12, 6), "CA"))
+        assertEquals(0, Themes.daysUntil("noel", day(2026, 12, 25), "CA"))
+        assertEquals(364, Themes.daysUntil("noel", day(2026, 12, 26), "CA"))
+        assertEquals(1, Themes.daysUntil("jour_an", day(2026, 12, 31), "CA"))
+        assertEquals(0, Themes.daysUntil("paques", day(2027, 3, 28), "CA"))
+        assertEquals(0, Themes.daysUntil("action_grace", day(2026, 10, 12), "CA"))
+        assertEquals(0, Themes.daysUntil("action_grace", day(2026, 11, 26), "US"))
+        assertEquals(null, Themes.daysUntil("hanoukka", day(2026, 12, 6), "CA"))
+        // Passage à l'heure d'été (8 mars 2026) : le compte reste juste.
+        assertEquals(10, Themes.daysUntil("st_patrick", day(2026, 3, 7), "CA"))
+        assertEquals("J-19 avant Noël", Themes.countdown("noel", 19))
+        assertEquals("J-3 avant l'Halloween", Themes.countdown("halloween", 3))
     }
 }
