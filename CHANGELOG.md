@@ -2,6 +2,18 @@
 
 TileHouse uses calendar versioning: `YEAR.MONTH.N`.
 
+## 2026.12.3
+
+- **The tablet rests again.** With the Comic book skin, the weather drawing never stopped moving and kept a whole processor core busy, even behind the screen saver. It now moves for a few seconds when the page appears, then rests. On the test tablet (a Galaxy Tab A from 2016), the app goes from about 100 % of a core to 10–17 %.
+- **Comic book: small sound effects.** A tile you touch sinks into its shadow and answers: *TA-DA!* or *CLICK!* for a light, *CHAK!* for a switch, *WHOOSH!* for a fan, *WHIRR!* for a blind, *GO!* for a scene. A device that moves makes its own noise on its tile: *CLICK-CLACK!* for a lock, *WHIRRR!* for a blind, *FLOOP!* for a window that opens, *BLAM!* for a door that closes.
+- **Comic book: what just changed.** A light, plug, lock, blind, fan, vacuum or alarm that changed without you touching its tile wears a **NEW!** star for five minutes.
+- **Comic book: an episode title**, next to the greeting, follows the house: *Les Érables on game night!*, *in the snow!*, *at the dinner table!*… At the bottom of the page, ***In the next episode*** names what comes first among the calendar, the collections, the games and the electricity peaks.
+- **Comic book: the family and the game.** *VROOM! Léa is home!* when someone comes back after at least five minutes away, *GOAL!* when your team scores and a *VICTORY!* star when it wins. If the screen is asleep, the news waits for it to wake up, for five minutes at most.
+- **Comic book: an empty house.** When everybody is out, the cover says *The house holds the fort…* and the episode goes on *without its heroes*; a red *SECURITY ARMED* stamp is added only if an alarm is really armed.
+- ***BREAKING NEWS!* also tells of** a parcel announced by a notification, and an outside door or a fridge left open for ten minutes or more.
+- **Fixed, Comic book**: the page no longer scrolls over the header; the score of a game is no longer cut (*2 –* instead of *2 – 3*); the *OUT!* bubble is complete, and no longer hidden by *My battery!*; *To be continued…* is back on the right, above the credits.
+- **Fixed**: after a change of skin, language or settings, the first change of each device went unnoticed by the sound effects (a door that opened made no *SLAM!*).
+
 ## 2026.12.2
 
 - **The Comic book skin looks like the Home Assistant Comic Book dashboard.** The page is night blue with a dot screen whatever the theme, and every card and row is slightly tilted. The screen's title sits in a tilted gold caption instead of a full gold banner. Devices are rows, two per line, with a round icon that moves into a gold star when on and a hatched brightness slider for dimmable lights. Section titles sit in cream captions, and a room shows its page number (*– 1 –*).

@@ -10,6 +10,7 @@ object Choices {
 
     private val APPLIANCE = Regex("refrigerat|frigo|fridge|congelat|freezer|laveuse|washer|washing|secheuse|dryer|lave.vaisselle|dishwasher|oven|micro.?onde|microwave")
     private val LOCK = Regex("serrure|lock|status of the door")
+    private val FRIDGE = Regex("refrigerat|frigo|fridge|congelat|freezer")
     private val VOICE = Regex("voice|assist|satellite|atom.?echo|m5stack|respeaker")
 
     /** Porte qui ne dit rien sur la maison : celle d'un électroménager, ou l'état « porte » que publie une serrure (en double du capteur de porte). */
@@ -27,6 +28,9 @@ object Choices {
         val st = states[e.id]
         !hidden(e.id, hidden, shown, summaryHiddenByDefault(e.id, st?.name ?: "", Present.chipKind(e.id, st)))
     }
+
+    /** Porte d'un réfrigérateur ou d'un congélateur. */
+    fun fridge(id: String, name: String) = FRIDGE.containsMatchIn(norm("$id $name"))
 
     /** Assistant vocal : il « joue » à chaque réponse, sans que ce soit de la musique ou une émission. */
     fun playerHiddenByDefault(id: String, name: String) = VOICE.containsMatchIn(norm("$id $name"))

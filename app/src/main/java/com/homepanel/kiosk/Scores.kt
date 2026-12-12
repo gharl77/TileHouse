@@ -20,7 +20,8 @@ object Scores {
     class Side(val abbr: String, val name: String, val logo: String, val score: String)
 
     /** [state] : PRE (à venir), IN (en cours) ou POST (terminé). Visiteur à gauche, équipe locale à droite. */
-    class Game(val state: String, val away: Side, val home: Side, val clock: String, val startsAt: Long, val league: String, val lastPlay: String) {
+    class Game(val state: String, val away: Side, val home: Side, val clock: String, val startsAt: Long, val league: String, val lastPlay: String,
+               /** L'équipe suivie a gagné (match terminé). */ val won: Boolean = false) {
         val live get() = state == "IN"
         val key get() = "$state|${away.abbr}|${away.score}|${home.abbr}|${home.score}|$clock"
     }
@@ -41,8 +42,19 @@ object Scores {
         val team = side("team"); val opp = side("opponent")
         if (team.abbr.isEmpty() || opp.abbr.isEmpty()) return null
         val teamHome = a.str("team_homeaway") != "away"
-        return Game(e.state, if (teamHome) opp else team, if (teamHome) team else opp, a.str("clock"), time(a.str("date")), a.str("league"), a.str("last_play"))
+        return Game(e.state, if (teamHome) opp else team, if (teamHome) team else opp, a.str("clock"), time(a.str("date")), a.str("league"), a.str("last_play"), won(e))
     }
+
+    /** L'équipe suivie a gagné : match terminé, et le capteur le dit ou son pointage est le plus haut. */
+    fun won(e: EntityState): Boolean {
+        if (e.state != "POST") return false
+        val w = e.attrs.str("team_winner").lowercase()
+        if (w == "true" || w == "false") return w == "true"
+        return (e.attrs.str("team_score").toDoubleOrNull() ?: 0.0) > (e.attrs.str("opponent_score").toDoubleOrNull() ?: 0.0)
+    }
+
+    /** Sports où un point de plus est un but. */
+    fun goals(e: EntityState): Boolean = e.attrs.str("sport").lowercase() in setOf("hockey", "soccer") || e.attrs.str("league").uppercase() in setOf("NHL", "LNH", "PWHL", "LPHF", "MLS")
 
     /**
      * À montrer : un match en cours, un match qui commence d'ici [before] heures, ou commencé depuis moins de [after] heures
@@ -128,6 +140,11 @@ private fun Context.comicScore(g: Scores.Game, big: Boolean): View {
         background = InkDrawable(0xFFC41230.toInt(), ink, dpf(2.5f), 0f, dpf(3f)); rotation = -2f
         setPadding(dp(12), dp(3), dp(15), dp(6))
     }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { bottomMargin = dp(if (big) 14 else 8) })
+    // Victoire de l'équipe suivie : une étoile dorée tant que le résultat reste affiché.
+    if (g.won) box.addView(bangers(if (big) 22f else 16f, 0xFF16181D.toInt(), tr("Victoire !")).apply {
+        background = Skin.burst(this@comicScore); rotation = -4f
+        setPadding(dp(if (big) 34 else 24), dp(if (big) 20 else 14), dp(if (big) 34 else 24), dp(if (big) 20 else 14))
+    }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { bottomMargin = dp(4) })
     val logo = dp(if (big) 110 else 46)
     val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     fun side(s: Scores.Side): View = LinearLayout(this).apply {
@@ -142,15 +159,16 @@ private fun Context.comicScore(g: Scores.Game, big: Boolean): View {
     val mid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; clipChildren = false }
     val pre = g.state == "PRE"
     mid.addView(bangers(if (big) 76f else 40f, 0xFFFFF3C4.toInt(), if (pre) "VS" else Scores.score(g)).apply {
-        gravity = Gravity.CENTER; setShadowLayer(1f, dpf(3f), dpf(3f), ink); setPadding(dp(4), 0, dp(8), dp(4))
-    })
+        gravity = Gravity.CENTER; setShadowLayer(1f, dpf(3f), dpf(3f), ink); setPadding(dp(4), 0, dp(8), dp(4)); maxLines = 1
+        // Largeur du texte, sinon la colonne prend celle de l'étiquette du dessous et coupe « 2 – 3 ».
+    }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
     mid.addView(bangers(if (big) 17f else 13f, 0xFF16181D.toInt(), Scores.status(g)).apply {
         background = InkDrawable(0xFFFFF3C4.toInt(), ink, dpf(2f), 0f, dpf(2f)); rotation = -1f
         setPadding(dp(10), dp(2), dp(12), dp(4)); maxLines = 1
     }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(4) })
     row.addView(mid, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(if (big) 22 else 12); marginEnd = dp(if (big) 22 else 12) })
     row.addView(side(g.home))
-    box.addView(row)
+    box.addView(row, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
     // Le dernier jeu, dans une bulle blanche.
     if (big && g.live && g.lastPlay.isNotEmpty()) box.addView(label(15f, 0xFF16181D.toInt(), text = g.lastPlay).apply {
         background = BubbleDrawable(0xFFFFFFFF.toInt(), ink, dpf(2f), dpf(14f), 0f); setPadding(dp(14), dp(6), dp(14), dp(8))

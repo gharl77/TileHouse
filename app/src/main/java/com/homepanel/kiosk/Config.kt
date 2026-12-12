@@ -479,7 +479,7 @@ class ConfigStore(ctx: Context) {
         set(v) = p.edit().putString("nowPlayingHidden", v.joinToString(",")).apply()
     /** Capteurs TeamTracker des équipes suivies (pointage dans le bandeau et sur l'écran de veille). */
     var sportSensors: List<String>
-        get() = if (demo) emptyList() else csv("sportSensors")
+        get() = if (demo) listOf(Demo.GAME) else csv("sportSensors")
         set(v) = p.edit().putString("sportSensors", v.joinToString(",")).apply()
     /** Chaînes de télé (Télé Fibe) : {code: {name, number}}, le numéro et le nom que l'abonné veut voir. */
     var fibeChannels: String

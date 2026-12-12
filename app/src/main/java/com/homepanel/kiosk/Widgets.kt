@@ -131,11 +131,17 @@ fun cornerBadge(badge: TextView) {
     badge.minWidth = badge.context.dp(20)
     badge.translationX = badge.context.dpf(9f)
     badge.translationY = -badge.context.dpf(8f)
-    // La pastille déborde du bouton : ses parents ne doivent pas la couper.
+    // La pastille déborde du bouton : ses parents, dans l'en-tête seulement, ne doivent pas la couper. La colonne de la
+    // page garde sa découpe, sinon le contenu défilé passerait par-dessus l'en-tête.
     badge.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(v: View) {
-            var p = v.parent
-            repeat(5) { (p as? android.view.ViewGroup)?.apply { clipChildren = false; clipToPadding = false }; p = p?.parent }
+            var p = v.parent as? ViewGroup
+            while (p != null && p.id != android.R.id.content) {
+                val g: ViewGroup = p
+                if ((0 until g.childCount).any { g.getChildAt(it) is android.widget.ScrollView }) break
+                g.clipChildren = false; g.clipToPadding = false
+                p = g.parent as? ViewGroup
+            }
         }
         override fun onViewDetachedFromWindow(v: View) {}
     })
@@ -292,6 +298,10 @@ class TileView(ctx: Context) : View(ctx) {
     /** Autocollant de bande dessinée : tampon (« Ouvert ! ») ou bulle (« Zzz… »), à droite de la rangée. */
     var sticker: Cover.Sticker? = null
         set(v) { if (field != v) { field = v; invalidate() } }
+    /** L'appareil vient de changer : petite étoile « Nouveau ! » dans le coin (bande dessinée). */
+    var fresh = false
+        set(v) { if (field != v) { field = v; invalidate() } }
+    private var freshBurst: BurstDrawable? = null
     private val stickerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stickerRect = RectF()
     private val barRect = RectF()
@@ -339,11 +349,35 @@ class TileView(ctx: Context) : View(ctx) {
     override fun setPressed(pressed: Boolean) {
         if (pressed == isPressed) { super.setPressed(pressed); return }
         super.setPressed(pressed)
+        // Bande dessinée : la case s'enfonce dans son ombre (voir onDraw) au lieu de rapetisser.
+        if (Skin.cover) { invalidate(); return }
         val s = if (pressed) 0.95f else 1f
         animate().scaleX(s).scaleY(s).setDuration(90).start()
     }
 
     override fun onDraw(c: Canvas) {
+        val n = c.save()
+        drawTile(c)
+        c.restoreToCount(n)
+        if (fresh) drawFresh(c)
+    }
+
+    /** Petite étoile dorée « Nouveau ! », en haut à droite de la tuile. */
+    private fun drawFresh(c: Canvas) {
+        val d = context.resources.displayMetrics.density
+        stickerPaint.typeface = Skin.titleFace ?: Skin.bold; stickerPaint.textSize = 11f * d; stickerPaint.letterSpacing = 0.05f
+        val text = tr("Nouveau !").uppercase(I18n.locale)
+        val bw = stickerPaint.measureText(text) * 1.6f + 6 * d; val bh = 34 * d // le plein de l'étoile fait 60 % de sa largeur
+        val right = width - 5 * d; val top = 1 * d
+        c.save(); c.rotate(4f, right - bw / 2, top + bh / 2)
+        val b = freshBurst ?: BurstDrawable(0xFFEDB84A.toInt(), 0xFF0B0D14.toInt(), 1.8f * d).also { freshBurst = it }
+        b.setBounds((right - bw).toInt(), top.toInt(), right.toInt(), (top + bh).toInt()); b.draw(c)
+        stickerPaint.style = Paint.Style.FILL; stickerPaint.color = 0xFF16181D.toInt()
+        c.drawText(text, right - bw / 2 - stickerPaint.measureText(text) / 2, top + bh / 2 - (stickerPaint.descent() + stickerPaint.ascent()) / 2, stickerPaint)
+        c.restore()
+    }
+
+    private fun drawTile(c: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
         rect.set(0f, 0f, w, h)
@@ -356,6 +390,8 @@ class TileView(ctx: Context) : View(ctx) {
             val sh = context.dpf(k.shadowDp)
             inner.set(sh, sh, w, h); bg.color = k.shadow; box(c, inner, bg)
             rect.set(0f, 0f, w - sh, h - sh)
+            // Touchée : la case glisse sur son ombre, comme un bouton qui s'enfonce.
+            if (isPressed && Skin.cover) c.translate(sh * 0.75f, sh * 0.75f)
         }
         // Fond, lueur intérieure, contour ou simple ligne : selon la skin (voir TileLook)
         if (k.fill != 0) { bg.color = k.fill; box(c, rect, bg) }

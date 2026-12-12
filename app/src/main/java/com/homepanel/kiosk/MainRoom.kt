@@ -174,6 +174,7 @@ internal fun MainActivity.bindTile(t: TileView, re: RoomEntity, room: Room) {
         switchable = Present.domain(re.id) in setOf("light", "switch", "input_boolean", "fan"),
         dimmable = e != null && e.domain == "light" && Present.supportsBrightness(e) && !Present.lost(e))
     t.sticker = if (Skin.cover) Cover.sticker(e) else null
+    t.fresh = isNew(re.id)
 }
 
 /** HA injoignable : on le dit plutôt que d'ignorer le toucher sans rien montrer. */
@@ -186,6 +187,9 @@ internal fun MainActivity.haOffline(): Boolean {
 internal fun MainActivity.onTileTap(t: TileView, re: RoomEntity, room: Room) {
     if (Present.domain(re.id) != "camera" && haOffline()) return
     val e = app.ha.states[re.id]
+    // Le toucher et l'état d'avant se notent d'abord : en mode démo, l'état change tout de suite.
+    val before = e?.state
+    touchedAt[re.id] = SystemClock.elapsedRealtime()
     if (Present.domain(re.id) == "climate") { openDetail(re, room); return }
     // Capteur de puissance ou d'énergie : sa tuile ouvre la fenêtre Électricité, avec sa courbe des dernières 24 heures.
     if (Present.domain(re.id) == "sensor" && e?.attrs?.str("device_class").let { it == "power" || it == "energy" }) { showEnergy(re.id); return }
@@ -193,7 +197,7 @@ internal fun MainActivity.onTileTap(t: TileView, re: RoomEntity, room: Room) {
         confirmUnlock(Present.displayName(re, e, room.name)) { if (!haOffline() && Present.tap(app.ha, re.id, app.ha.states[re.id])) t.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) }
         return
     }
-    if (Present.tap(app.ha, re.id, e)) { t.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); maybeLaunch(re.id, tile = true) }
+    if (Present.tap(app.ha, re.id, e)) { onTileTouched(t, re.id, before); t.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); maybeLaunch(re.id, tile = true) }
     else if (Present.hasDetail(re.id, e)) openDetail(re, room)
 }
 
@@ -232,6 +236,7 @@ internal fun MainActivity.confirmUnlock(name: String, onYes: () -> Unit) {
 internal fun MainActivity.openDetail(re: RoomEntity, room: Room): Boolean {
     val e = app.ha.states[re.id]
     if (!Present.hasDetail(re.id, e)) return false
+    touchedAt[re.id] = SystemClock.elapsedRealtime()
     dialog?.dismiss()
     dialog = ControlDialog(this, re.id, Present.displayName(re, e, room.name)).also { it.showImmersive() }
     return true

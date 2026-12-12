@@ -332,18 +332,31 @@ internal fun MainActivity.updateCover() {
     if (!cfg.demo) app.ha.setCoverEntities(Avatars.wanted(cfg.persons, cfg.personPhotos, st))
     val people = cfg.persons.mapNotNull { id -> st[id]?.let { Avatars.Person.of(id, it, cfg, st) } }
     val greeting = Themes.greeting(cfg, now.get(Calendar.HOUR_OF_DAY))
-    val key = greeting + "|" + people.joinToString { it.key } + "|" + I18n.locale
+    // Le titre de l'épisode, à côté du cartouche ; personne à la maison : la maison garde le fort.
+    val away = Comic.away(cfg.persons.mapNotNull { st[it] })
+    val armed = away && Comic.armed(st.values)
+    val weather = st[cfg.weatherEntity].takeIf { cfg.weatherEntity.isNotEmpty() }
+    val episode = Comic.episode(homeTitle(), away, activeGames().any { it.live }, weather?.state.orEmpty(), Comic.celsius(weather), now.get(Calendar.HOUR_OF_DAY), HomeText.nightNow())
+    refreshFlash()
+    updateNextEpisode()
+    val key = greeting + "|" + episode + "|" + armed + "|" + people.joinToString { it.key } + "|" + I18n.locale
     if (key == coverKey) return
     coverKey = key
     box.removeAllViews()
 
     // Cartouche narratif jaune, penché, comme « Pendant ce temps… » ; la main qui salue seulement hors des fêtes.
     val wave = Themes.get(cfg.activeTheme)?.wish == null && !greeting.endsWith("👋")
-    box.addView(bangers(24f * Skin.textScale, AvatarView.INK, if (wave) "$greeting 👋" else greeting).apply {
+    val top = FlowLayout(this).apply { clipChildren = false; clipToPadding = false }
+    top.addView(bangers(24f * Skin.textScale, AvatarView.INK, if (away) tr("La maison garde le fort…") else if (wave) "$greeting 👋" else greeting).apply {
         background = InkDrawable(0xFFFFD23F.toInt(), AvatarView.INK, dpf(2.5f), dpf(3f), dpf(4f))
         setPadding(dp(16), dp(7), dp(16 + 4), dp(7 + 4))
         rotation = -1.5f
-    }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(6); marginStart = dp(4); bottomMargin = dp(4) })
+    })
+    top.addView(bangers(28f * Skin.textScale, 0xFFFFF3C4.toInt(), episode).apply {
+        setShadowLayer(1f, dpf(3f), dpf(3f), AvatarView.INK); setPadding(dp(14), dp(6), dp(8), dp(6)); rotation = -1f
+    })
+    if (armed) top.addView(stamp(tr("Surveillance activée")))
+    box.addView(top, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6); marginStart = dp(4); bottomMargin = dp(4) })
 
     // Avatars : photo (grisée si sortie), étoile si la personne est là, bulles « Sorti ! » et « Ma batterie ! ».
     val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM; clipChildren = false; clipToPadding = false }
@@ -353,10 +366,11 @@ internal fun MainActivity.updateCover() {
         cell.addView(face, FrameLayout.LayoutParams(dp(68), dp(68), Gravity.BOTTOM or Gravity.START))
         Avatars.load(this, p.photoId, dp(112)) { bmp -> if (bmp != null) face.photo = bmp }
         if (!p.home) cell.addView(miniBubble(tr("Sorti !"), 0xFF16181D.toInt(), 6f),
-            FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { leftMargin = dp(34); topMargin = dp(10) })
+            FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { leftMargin = dp(34); rightMargin = -dp(40)
+                topMargin = dp(if (p.battery == null) 10 else 70) }) // sous « Ma batterie ! », qui la cacherait
         p.battery?.let { lvl ->
             cell.addView(miniBubble(tr("Ma batterie !") + " " + lvl + " %", 0xFFC2362B.toInt(), -5f),
-                FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { leftMargin = -dp(18) })
+                FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { leftMargin = -dp(18); rightMargin = -dp(40) })
         }
         // Un toucher : qui est là, et où, dans une bulle par-dessus la page (elle peut dépasser la case de l'avatar).
         cell.isClickable = true
@@ -380,8 +394,22 @@ internal fun MainActivity.sayAbove(anchor: View, text: String) {
     v.postDelayed({ root.removeView(v) }, 3500)
 }
 
+/** Les alertes rouges des pastilles viennent de changer : le « Flash spécial ! » les reprend, avec les portes oubliées et les colis. */
+internal fun MainActivity.updateCoverAlert(reds: List<Present.Chip>, open: (Present.Chip) -> Unit) { coverReds = reds; coverOpen = open; refreshFlash() }
+
+internal fun MainActivity.refreshFlash() {
+    if (coverAlert == null) return
+    drawFlash(coverReds + flashExtras()) { c ->
+        when (c.kind) {
+            "parcel" -> openCenter()
+            "late" -> lastChips.firstOrNull { it.kind == "door" }?.let { door -> coverOpen(door) }
+            else -> coverOpen(c)
+        }
+    }
+}
+
 /** « Flash spécial ! » : une étoile rouge et, dans un cartouche crème, les alertes rouges de la maison séparées par des ★. */
-internal fun MainActivity.updateCoverAlert(reds: List<Present.Chip>, open: (Present.Chip) -> Unit) {
+private fun MainActivity.drawFlash(reds: List<Present.Chip>, open: (Present.Chip) -> Unit) {
     val box = coverAlert ?: return
     val key = reds.joinToString("|") { it.text }
     if (key == coverAlertKey) return
@@ -391,7 +419,7 @@ internal fun MainActivity.updateCoverAlert(reds: List<Present.Chip>, open: (Pres
     if (reds.isEmpty()) return
     val band = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false
-        background = Skin.cartouche(this@updateCoverAlert); rotation = -0.6f
+        background = Skin.cartouche(this@drawFlash); rotation = -0.6f
         setPadding(dp(8), dp(6), dp(18), dp(9))
         isClickable = true; setOnClickListener { open(reds.first()) }
     }
@@ -400,18 +428,22 @@ internal fun MainActivity.updateCoverAlert(reds: List<Present.Chip>, open: (Pres
     }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(14) })
     band.addView(bangers(19f * Skin.textScale, 0xFF16181D.toInt(), reds.joinToString("  ★  ") { it.text }).apply { maxLines = 2 },
         LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-    box.addView(band, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(2); bottomMargin = dp(16) })
+    box.addView(band, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12); bottomMargin = dp(16) })
 }
 
 /** Bas de l'accueil : « À suivre… » et les crédits, comme la dernière case d'un album. */
 internal fun MainActivity.addCredits() {
     if (!Skin.cover) return
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
+    nextView = label(17f * Skin.textScale, Skin.ink, true, "").apply { gravity = Gravity.END; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(40), 0, dp(4), dp(4)); visibility = View.GONE }
+        .also { box.addView(it) }
     // Le lettrage Bangers dépasse de sa ligne : le texte garde sa marge, et les crédits viennent bien en dessous.
-    box.addView(bangers(22f, Skin.accent, tr("À suivre…")).apply { rotation = -2f; includeFontPadding = true; setPadding(0, dp(2), dp(4), dp(4)) })
+    box.addView(bangers(22f, Skin.accent, tr("À suivre…")).apply { rotation = -2f; includeFontPadding = true; setPadding(0, dp(2), dp(4), dp(4)) },
+        LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
     box.addView(label(13f, Skin.mute, false, tr("Scénario : Home Assistant") + " · " + tr("Dessin : TileHouse")).apply { letterSpacing = 0.06f; isAllCaps = true },
         LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(6) })
     content.addView(box, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(18); marginEnd = dp(10) })
+    updateNextEpisode()
     tiltPanels()
 }
 
@@ -426,12 +458,13 @@ internal fun MainActivity.checkOnomatopoeia(ids: Set<String>) {
     // Un coup de sonnette (vu par PersonAlerts) ; au premier passage, un ancien coup n'est pas rejoué.
     val ring = app.lastRingAt
     if (onoRingSeen < 0L) onoRingSeen = ring else if (ring > onoRingSeen) { word = tr("DING DONG !"); onoRingSeen = ring }
-    if (onoWatched == null) onoWatched = wholeHouse().entities.map { it.id }.toSet()
+    if (onoWatched == null) watchHouse(ids)
     for (id in ids) {
         if (id !in onoWatched!!) continue
         val e = st[id] ?: continue
         val before = onoLast.put(id, e.state) ?: continue
         if (before == e.state) continue
+        onDeviceChanged(e, before)
         val dc = e.attrs.str("device_class")
         word = word ?: when {
             e.domain == "binary_sensor" && dc == "moisture" && e.state == "on" -> tr("PLIC PLOC !")
@@ -449,10 +482,13 @@ internal fun MainActivity.checkOnomatopoeia(ids: Set<String>) {
 }
 
 /** Affiche une onomatopée géante quelques secondes, en haut de l'écran, avec une secousse. */
-internal fun MainActivity.bigSound(word: String) {
+internal fun MainActivity.bigSound(word: String, sub: String = "") {
     val root = window.decorView as? FrameLayout ?: return
-    val v = bangers(46f, 0xFF16181D.toInt(), word).apply {
-        background = Skin.burst(this@bigSound); setPadding(dp(60), dp(40), dp(60), dp(40)); rotation = -3f
+    root.findViewWithTag<View>("bd-big")?.let { root.removeView(it) }
+    val v = bangers(46f, 0xFF16181D.toInt(), "").apply {
+        text = soundText(word, sub); gravity = Gravity.CENTER; tag = "bd-big"
+        background = Skin.burst(this@bigSound)
+        val side = dp(if (sub.isEmpty()) 60 else 92); setPadding(side, dp(40), side, dp(40)); rotation = -3f
     }
     root.addView(v, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = dp(150) })
     v.scaleX = 0.2f; v.scaleY = 0.2f; v.alpha = 0f

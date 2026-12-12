@@ -86,6 +86,7 @@ object Demo {
     val CALENDARS = listOf("calendar.family", "calendar.school", "calendar.holidays")
     /** Nom de la maison fictive (titre de la couverture en bande dessinée). */
     const val HOUSE = "Les Érables"
+    const val GAME = "sensor.hockey_team"
     val PERSONS = listOf("person.alex", "person.sam", "person.jordan", "sensor.riley_presence")
 
     fun rooms(): MutableList<Room> = AREAS.map { a ->
@@ -227,6 +228,10 @@ object Demo {
         st("sensor.weather_advisories", "1", n("Avis météo", "Weather advisories"),
             "alert_1" to n("Avis de pluie verglaçante : chaussées glissantes ce soir.", "Freezing rain advisory: slippery roads this evening.")),
         st("script.goodnight", "off", n("Bonne nuit", "Good night")),
+        // Un match entre deux équipes inventées.
+        st(GAME, "IN", n("Équipe de hockey", "Hockey team"), "sport" to "hockey", "league" to "Hockey", "team_homeaway" to "home",
+            "team_abbr" to "ORI", "team_name" to n("Orignaux", "Moose"), "team_score" to "3", "opponent_abbr" to "CAS", "opponent_name" to n("Castors", "Beavers"), "opponent_score" to "2",
+            "clock" to n("3e 08:24", "3rd 08:24"), "last_play" to n("But des Orignaux en avantage numérique.", "Power-play goal by the Moose.")),
         st("todo.groceries", "4", n("Épicerie", "Groceries")),
         st("sensor.home_power", "2.4", n("Puissance de la maison", "Home power"), "unit_of_measurement" to "kW", "device_class" to "power", "state_class" to "measurement"),
         st("sensor.energy_today", "18.6", n("Énergie aujourd'hui", "Energy today"), "unit_of_measurement" to "kWh", "device_class" to "energy", "state_class" to "total_increasing"),

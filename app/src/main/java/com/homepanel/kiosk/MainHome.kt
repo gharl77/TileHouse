@@ -716,6 +716,7 @@ internal fun MainActivity.loadHomeData() {
                 // Garde les événements à venir (et ceux de la journée entière d'aujourd'hui)
                 events = collected.filter { it.allDay || it.start.time > now - 3_600_000L }.sortedBy { it.start }
                 calendarCard?.setEvents(events)
+                updateNextEpisode()
                 // L'agenda « s'il reste un événement aujourd'hui » se montre ou se masque à l'arrivée des événements.
                 refreshPriorityCards()
             }
@@ -799,7 +800,7 @@ internal fun MainActivity.markMorningRead() {
 internal fun MainActivity.loadCollections() {
     val rc = cfg.recycleCalendar; val wc = cfg.wasteCalendar
     val cals = listOf(rc, wc).filter { it.isNotEmpty() }.distinct()
-    if (cals.isEmpty()) { collectChips = emptyList(); return }
+    if (cals.isEmpty()) { collectChips = emptyList(); collectTomorrow = emptyList(); return }
     val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US)
     val day0 = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
     val start = iso.format(day0.time)
@@ -826,6 +827,7 @@ internal fun MainActivity.loadCollections() {
             }
         }
         if (--left == 0) {
+            collectTomorrow = listOf("recycle" to "Recyclage", "waste" to "Ordures").filter { found[it.first] == 1 }.map { tr(it.second) }
             // Bac bleu pour le recyclage, bac vert pour les ordures.
             collectChips = listOf("recycle", "waste").mapNotNull { t ->
                 val d = found[t] ?: return@mapNotNull null

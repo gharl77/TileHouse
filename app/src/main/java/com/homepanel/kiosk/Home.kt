@@ -183,6 +183,7 @@ class WeatherCard(ctx: Context) : LinearLayout(ctx) {
     }
     private var artKey = 0
     private var motion: android.animation.ObjectAnimator? = null
+    private var shown = false
     /** Jours de prévision affichés (0 = aucun). */
     var forecastDays = 5
 
@@ -196,10 +197,6 @@ class WeatherCard(ctx: Context) : LinearLayout(ctx) {
         if (comic) {
             top.addView(art, LayoutParams(ctx.dp(92), ctx.dp(92)).apply { marginEnd = ctx.dp(16) })
             temp.apply { typeface = Skin.titleFace ?: Skin.bold; textSize = 56f; setTextColor(0xFFFFF3C4.toInt()); setShadowLayer(1f, ctx.dpf(3f), ctx.dpf(3f), 0xFF0B0D14.toInt()); includeFontPadding = false; setPadding(0, 0, ctx.dp(6), ctx.dp(4)) }
-            addOnAttachStateChangeListener(object : OnAttachStateChangeListener {
-                override fun onViewAttachedToWindow(v: View) { motion?.start() }
-                override fun onViewDetachedFromWindow(v: View) { motion?.cancel() }
-            })
         } else top.addView(emoji, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = ctx.dp(14) })
         if (Skin.gauges) {
             // Tableau de bord : trois cadrans à aiguille (extérieur, puissance ou vent, humidité), les conditions dessous.
@@ -248,20 +245,40 @@ class WeatherCard(ctx: Context) : LinearLayout(ctx) {
         return kw == null
     }
 
-    /** Illustration et son mouvement, comme dans Home Assistant : le soleil tourne, les nuages dérivent, la pluie sautille. */
+    /**
+     * Illustration et son mouvement, comme dans Home Assistant : le soleil tourne, les nuages dérivent, la pluie sautille.
+     * Le mouvement dure quelques secondes puis le dessin se repose : l'écran est dessiné par le processeur, et une
+     * animation sans fin en occupait un cœur complet, même derrière l'écran de veille.
+     */
     private fun setArt(res: Int) {
         if (res == artKey) return
         artKey = res
         art.setImageResource(res)
-        motion?.cancel(); art.rotation = 0f; art.translationX = 0f; art.translationY = 0f
+        play()
+    }
+
+    /** La carte devient visible (accueil affiché, sortie de veille) : le dessin bouge un moment. Cachée : il s'arrête. */
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        shown = isVisible
+        if (isVisible) play() else rest()
+    }
+
+    private fun rest() { motion?.cancel(); motion = null; art.rotation = 0f; art.translationX = 0f; art.translationY = 0f; art.alpha = 1f }
+
+    private fun play() {
+        rest()
+        if (!comic || !shown || artKey == 0) return
         val d = resources.displayMetrics.density
-        motion = when (res) {
-            R.drawable.wx_c_sun -> android.animation.ObjectAnimator.ofFloat(art, "rotation", 0f, 360f).apply { duration = 30_000; interpolator = android.view.animation.LinearInterpolator() }
-            R.drawable.wx_c_rain, R.drawable.wx_c_snow, R.drawable.wx_c_storm -> android.animation.ObjectAnimator.ofFloat(art, "translationY", 0f, -3 * d).apply { duration = 1_200; repeatMode = android.animation.ValueAnimator.REVERSE }
-            R.drawable.wx_c_moon -> android.animation.ObjectAnimator.ofFloat(art, "alpha", 1f, 0.75f).apply { duration = 4_000; repeatMode = android.animation.ValueAnimator.REVERSE }
-            else -> android.animation.ObjectAnimator.ofFloat(art, "translationX", 0f, -9 * d).apply { duration = 6_000; repeatMode = android.animation.ValueAnimator.REVERSE }
-        }.apply { repeatCount = android.animation.ValueAnimator.INFINITE }
-        if (isAttachedToWindow) motion?.start()
+        fun swing(prop: String, from: Float, to: Float, ms: Long, times: Int) = android.animation.ObjectAnimator.ofFloat(art, prop, from, to).apply {
+            duration = ms; repeatMode = android.animation.ValueAnimator.REVERSE; repeatCount = times * 2 - 1 // aller-retour : il finit où il a commencé
+        }
+        motion = when (artKey) {
+            R.drawable.wx_c_sun -> android.animation.ObjectAnimator.ofFloat(art, "rotation", 0f, 360f).apply { duration = 8_000 }
+            R.drawable.wx_c_rain, R.drawable.wx_c_snow, R.drawable.wx_c_storm -> swing("translationY", 0f, -3 * d, 1_000, 4)
+            R.drawable.wx_c_moon -> swing("alpha", 1f, 0.75f, 2_000, 2)
+            else -> swing("translationX", 0f, -9 * d, 4_000, 1)
+        }.also { it.start() }
     }
 
     /** Prévisions quotidiennes renvoyées par weather.get_forecasts. */

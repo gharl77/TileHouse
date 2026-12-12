@@ -900,7 +900,7 @@ The structure stays the same (only Cockpit and Comic book move the chips under t
   alert), icons are outlined in ink, the rooms in the side bar have **colour illustrations** (sofa, bed, bath, pot, desk, stairs,
   tree…, chosen from the room's name; a room named after someone in the house is a kid's bedroom), the top buttons are cream
   circles whose icon has the **colour of its object** (gold bell, black note, yellow sun, silver stopwatch, green ticks), with the
-  count in a small badge on the corner, the weather card has **comic illustrations** that move gently (the sun turns, clouds drift) with its sound
+  count in a small badge on the corner, the weather card has **comic illustrations** that move for a few seconds when the page appears (the sun turns, clouds drift) with its sound
   effect, the agenda is a column of dates with each event on a tilted **cream slip**, a game shows its score in big inked figures
   with a *GAME ON!* sticker, round buttons are inked circles, the sliders of the control windows are hatched, and the
   timers, lists, notifications and music panels use inked boxes. Text uses Comic Neue.
@@ -912,10 +912,19 @@ The structure stays the same (only Cockpit and Comic book move the chips under t
   colour with a star when at home, greyed out with an *OUT!* bubble when away; touch one to read *Sam is here! (office)*. A
   red *My battery! 12 %* bubble appears when a person's phone is almost flat. A presence sensor takes the photo of the person
   with the same first name; in the web page, under *Who is home*, you can pick another person's photo or upload an image for
-  each one (it stays on the tablet). The house's red alerts (smoke, water…) appear in a **BREAKING NEWS!** star, and the bottom
+  each one (it stays on the tablet). The house's red alerts (smoke, water…) appear in a **BREAKING NEWS!** star, with a parcel
+  announced by a notification and an outside door or a fridge left open for ten minutes or more, and the bottom
   of the page ends with *To be continued… · Story: Home Assistant*. A giant sound effect bursts on screen for a few seconds
   when something happens: **DING DONG!** at the doorbell, **DRIP DROP!** for a water leak, **VROOM!** when the vacuum starts,
-  **SLAM!** when a door opens.
+  **SLAM!** when a door opens, **VROOM! Léa is home!** when someone comes back after at least five minutes away, **GOAL!** and
+  **VICTORY!** for the team you follow. If the screen is asleep, arrivals and goals wait for it to wake up, five minutes at most.
+  Next to the greeting, an **episode title** follows the house: the game being played, the weather, or the time of day (*Les
+  Érables in the snow!*). When everybody is out, the house *holds the fort* and the episode goes on *without its heroes*; a red
+  **SECURITY ARMED** stamp appears only if an alarm is armed. At the bottom, *In the next episode: …* names what comes first in
+  the next seven days: an event, a collection, a game or an electricity peak.
+  Tiles answer too: touched, a tile sinks into its shadow with a small sound effect (*TA-DA!*, *CLICK!*, *WHIRR!*, *GO!*…); a lock,
+  a blind, a window or a door that moves makes its own (*CLICK-CLACK!*, *FLOOP!*, *BLAM!*), and a device that changed without
+  you touching its tile wears a **NEW!** star for five minutes.
 
 Pastel and Neon follow the active theme (or wallpaper): changing it changes their colour.
 

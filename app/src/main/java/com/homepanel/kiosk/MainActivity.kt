@@ -119,6 +119,8 @@ class MainActivity : Activity(), HaClient.Listener {
             if (app.ha.states.values.any { it.domain == "lock" && it.silent }) {
                 if (roomIndex == HOME) updateHomeHeader() else cfg.rooms.getOrNull(roomIndex)?.let { updateChips(it) }
             }
+            expireNew()
+            if (onoWatched == null) watchHouse()
             checkPeakReminder()
             checkReminders()
             followMoment()
@@ -175,7 +177,7 @@ class MainActivity : Activity(), HaClient.Listener {
             row.addView(ribbonView, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
             titles.clipChildren = false; header.clipChildren = false
             titles.addView(row)
-            issueRow = buildIssueRow().also { titles.addView(it, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(6); bottomMargin = dp(4) }) }
+            issueRow = buildIssueRow().also { titles.addView(it, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(6); bottomMargin = dp(10) }) }
         } else titles.addView(titleView)
         titles.addView(subtitleView)
         // Tableau de bord : les voyants occupent toute la largeur, sous l'en-tête ; bande dessinée : sous le bandeau.
@@ -507,7 +509,7 @@ class MainActivity : Activity(), HaClient.Listener {
         calendarCard = null
         nowPlayingBox = null
         homePreviewBox = null
-        coverBox = null; roomLineView = null
+        coverBox = null; roomLineView = null; nextView = null
         coverAlert = null
         onoWatched = null
         notesBox = null
@@ -660,6 +662,19 @@ class MainActivity : Activity(), HaClient.Listener {
     internal var onoRingSeen = -1L
     internal var onoWatched: Set<String>? = null
     internal val onoShown = HashMap<String, Long>()
+    /** Bande dessinée : appareils touchés ici (leur changement n'est pas une nouvelle) et tuiles « Nouveau ! », avec l'heure. */
+    internal val touchedAt = HashMap<String, Long>()
+    internal val newAt = HashMap<String, Long>()
+    /** Arrivées et buts, et ceux qui attendent que l'écran se réveille pour être annoncés. */
+    internal val arrivals = Comic.Arrivals()
+    internal val goals = Comic.Goals()
+    internal val story = ArrayList<StoryBeat>()
+    /** « Dans le prochain épisode : … », au bas de l'accueil, et les collectes de demain. */
+    internal var nextView: TextView? = null
+    internal var collectTomorrow: List<String> = emptyList()
+    /** Alertes rouges de la couverture et ce qu'ouvre un toucher, gardées pour y ajouter portes oubliées et colis. */
+    internal var coverReds: List<Present.Chip> = emptyList()
+    internal var coverOpen: (Present.Chip) -> Unit = {}
     internal var coverKey = ""
     internal var coverAlert: LinearLayout? = null
     internal var coverAlertKey = ""
@@ -715,6 +730,7 @@ class MainActivity : Activity(), HaClient.Listener {
         checkTrackers(ids)
         checkShortcutsRun(ids)
         checkOnomatopoeia(ids)
+        checkStory(ids)
         // Capteur de présence : quelqu'un approche, l'écran sort de veille (le premier état reçu ne compte pas).
         for (id in cfg.wakeSensors) if (id in ids) {
             val on = app.ha.states[id]?.state == "on"
@@ -896,6 +912,8 @@ class MainActivity : Activity(), HaClient.Listener {
         dimView.onShown(false)
         if (was) motion?.rebaseline()
         if (cameraTiles.isNotEmpty()) refreshSnapshots()
+        // Quelqu'un est arrivé ou l'équipe a marqué pendant la veille : on le dit maintenant.
+        if (was && story.isNotEmpty()) handler.postDelayed({ tellStory() }, 700)
     }
 
     // ------------------------------------------------------------ messages de HA
