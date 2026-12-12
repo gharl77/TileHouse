@@ -425,6 +425,12 @@ class NewFeaturesTest {
         assertEquals("smoke", SafetyAlarm.kind("binary_sensor.a", "smoke"))
         assertEquals("co", SafetyAlarm.kind("binary_sensor.a", "carbon_monoxide"))
         assertEquals("leak", SafetyAlarm.kind("binary_sensor.a", "moisture"))
+        assertEquals("gas", SafetyAlarm.kind("binary_sensor.a", "gas"))
+        // Le titre de l'écran rouge nomme ce qui sonne vraiment, le plus dangereux d'abord.
+        assertEquals("Gaz détecté", SafetyAlarm.title(listOf("gas")))
+        assertEquals("Monoxyde de carbone détecté", SafetyAlarm.title(listOf("leak", "gas", "co")))
+        assertEquals("Fumée détectée", SafetyAlarm.title(listOf("co", "smoke")))
+        assertEquals("Fuite d'eau détectée", SafetyAlarm.title(listOf("leak")))
         assertNull(SafetyAlarm.kind("binary_sensor.a", "door")); assertNull(SafetyAlarm.kind("sensor.a", "smoke"))
         val ringing = HashSet<String>(); val silenced = HashSet<String>()
         assertTrue(SafetyAlarm.step("d", true, ringing, silenced))    // se déclenche : sonne
@@ -526,7 +532,9 @@ class NewFeaturesTest {
             "binary_sensor.w" to e("binary_sensor.w", "on", "window"), "binary_sensor.d" to e("binary_sensor.d", "off", "door"), "binary_sensor.m" to e("binary_sensor.m", "on", "motion")))
         assertEquals(listOf("light.a"), n.lights.map { it.id }); assertEquals(listOf("lock.a"), n.locks.map { it.id }); assertEquals(listOf("binary_sensor.w"), n.openings.map { it.id })
         assertTrue(n.fixable); assertFalse(n.clear)
-        assertTrue(HomeCare.night(room, mapOf("light.b" to e("light.b", "off"), "lock.b" to e("lock.b", "locked"))).clear)
+        // Une serrure sans état n'est pas « verrouillée » : il faut que les deux l'aient dit.
+        assertFalse(HomeCare.night(room, mapOf("light.b" to e("light.b", "off"), "lock.b" to e("lock.b", "locked"))).clear)
+        assertTrue(HomeCare.night(room, mapOf("light.b" to e("light.b", "off"), "lock.a" to e("lock.a", "locked"), "lock.b" to e("lock.b", "locked"))).clear)
     }
 
     @Test fun trackedAppliances() {

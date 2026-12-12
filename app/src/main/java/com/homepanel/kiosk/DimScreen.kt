@@ -104,9 +104,9 @@ class DimScreen(ctx: Context) : FrameLayout(ctx) {
         if (style == "black") return
         val now = Date()
         val t = SimpleDateFormat("HH:mm", I18n.locale).format(now)
-        time.text = t
-        date.text = SimpleDateFormat(if (I18n.english) "EEEE, MMMM d" else "EEEE d MMMM", I18n.locale).format(now)
-            .replaceFirstChar { it.uppercase() }
+        time.putText(t)
+        date.putText(SimpleDateFormat(if (I18n.english) "EEEE, MMMM d" else "EEEE d MMMM", I18n.locale).format(now)
+            .replaceFirstChar { it.uppercase() })
         if (style == "radar") {
             val app = App.instance
             val sky = weatherState?.let { w -> listOfNotNull(w.attrs.dbl("temperature")?.let { Present.num(Math.round(it).toDouble()) + "°" }, HomeText.condition(w.state, HomeText.nightNow())).joinToString("  ") }.orEmpty()
@@ -273,6 +273,7 @@ class DimScreen(ctx: Context) : FrameLayout(ctx) {
         if (!shown) clearPhotos()
     }
 
+    private var misses = 0
     private fun loadPhoto() {
         handler.removeCallbacks(nextPhoto)
         if (visibility != View.VISIBLE || style != "photos") return
@@ -280,8 +281,9 @@ class DimScreen(ctx: Context) : FrameLayout(ctx) {
         PhotoFrame.next(dm.widthPixels, dm.heightPixels) { bmp ->
             if (visibility != View.VISIBLE || style != "photos") { bmp?.recycle(); return@next }
             if (bmp != null) show(bmp)
-            // Photo illisible : on essaie la suivante tout de suite (3 s), sinon on attend l'intervalle.
-            handler.postDelayed(nextPhoto, if (bmp != null) App.instance.config.photoSeconds * 1000L else 3000L)
+            // Photo illisible : la suivante vient vite (3 s), puis de moins en moins (une minute) si Immich ne répond plus de la nuit.
+            misses = if (bmp != null) 0 else misses + 1
+            handler.postDelayed(nextPhoto, if (bmp != null) App.instance.config.photoSeconds * 1000L else minOf(60_000L, 3000L shl minOf(misses - 1, 5)))
         }
     }
 

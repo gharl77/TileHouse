@@ -71,7 +71,7 @@ object Feeds {
                     else try {
                         val items = parse(limited(r.body!!.byteStream(), MAX_FEED))
                         Feed(items, if (items.isEmpty()) tr("Aucune nouvelle dans ce flux") else null, System.currentTimeMillis())
-                    } catch (e: Exception) {
+                    } catch (_: Throwable) { // mémoire insuffisante comprise
                         Feed(old, tr("Ce lien n'est pas un flux RSS ou Atom"), System.currentTimeMillis())
                     }
                 }
@@ -142,15 +142,23 @@ object Feeds {
                 val n = p.name.lowercase(Locale.ROOT)
                 if (inItem && (n == "item" || n == "entry")) {
                     inItem = false
-                    val raw = summary.ifBlank { content }
-                    if (image == null) image = Regex("<img[^>]+src=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE).find(raw.ifBlank { content })?.groupValues?.get(1)
-                    val t = plain(title)
-                    if (t.isNotEmpty()) out.add(Item(t, plain(raw).let { if (it == t) "" else it }, date, image?.replace("&amp;", "&")))
+                    // Beaucoup de flux donnent l'article entier : on en montre deux lignes, inutile de tout nettoyer ni de tout garder.
+                    val raw = beginning(summary.ifBlank { content }, 20_000)
+                    if (image == null) image = Regex("<img[^<>]+src=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE).find(raw)?.groupValues?.get(1)
+                    val t = plain(title.take(2_000)).take(300)
+                    if (t.isNotEmpty()) out.add(Item(t, plain(raw).take(2_000).let { if (it == t) "" else it }, date, image?.replace("&amp;", "&")))
                 }
             }
         }
         if (!sawFeed) throw IllegalArgumentException("not a feed")
         return out
+    }
+
+    /** Début de [s], au plus [max] caractères. Une balise coupée en deux (une image écrite dedans) s'afficherait comme du texte : on l'enlève. */
+    private fun beginning(s: String, max: Int): String {
+        if (s.length <= max) return s
+        val open = s.lastIndexOf('<', max - 1)
+        return s.substring(0, if (open > s.lastIndexOf('>', max - 1)) open else max)
     }
 
     /** Texte d'un élément, y compris s'il contient d'autres balises (Atom type="xhtml"). */
@@ -181,12 +189,15 @@ object Feeds {
     /** Texte simple d'un fragment HTML : sans balises ni images, entités décodées, espaces regroupés. */
     internal fun plain(s: String): String {
         if (s.isBlank()) return ""
-        val noTags = s.replace(Regex("<(br|/p|/div|/li)[^>]*>", RegexOption.IGNORE_CASE), " ").replace(Regex("<[^>]*>"), "")
+        // Balises de longueur bornée : un texte rempli de « < » jamais fermés serait relu en entier à chacun d'eux. La seconde passe
+        // retire les très longues (une image écrite dans la balise).
+        val noTags = s.replace(Regex("<(br|/p|/div|/li)[^>]{0,200}>", RegexOption.IGNORE_CASE), " ").replace(Regex("<[^>]{0,500}>"), "").replace(Regex("<[^<>]*>"), "")
         val decoded = Regex("&(#[xX]?[0-9a-fA-F]+|[A-Za-z]+);").replace(noTags) { m ->
             val e = m.groupValues[1]
             when {
-                e.startsWith("#x") || e.startsWith("#X") -> e.substring(2).toIntOrNull(16)?.let { String(Character.toChars(it)) }
-                e.startsWith("#") -> e.substring(1).toIntOrNull()?.let { String(Character.toChars(it)) }
+                // Un numéro qui n'est pas un caractère (« &#9999999; ») lève une exception : ouvrir l'événement fermait l'app.
+                e.startsWith("#x") || e.startsWith("#X") -> e.substring(2).toIntOrNull(16)?.takeIf { Character.isValidCodePoint(it) }?.let { String(Character.toChars(it)) }
+                e.startsWith("#") -> e.substring(1).toIntOrNull()?.takeIf { Character.isValidCodePoint(it) }?.let { String(Character.toChars(it)) }
                 else -> ENTITIES[e]
             } ?: m.value
         }
@@ -226,14 +237,13 @@ object Feeds {
         http.newCall(req).enqueue(object : okhttp3.Callback {
             override fun onFailure(call: okhttp3.Call, e: java.io.IOException) { main.post { done(null) } }
             override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
-                val bytes = try { response.use { if (it.isSuccessful) it.body?.byteStream()?.let { s -> limited(s, MAX_IMAGE).readBytes() } else null } } catch (_: Exception) { null }
+                val bytes = try { response.use { if (it.isSuccessful) it.body?.byteStream()?.let { s -> limited(s, MAX_IMAGE).readBytes() } else null } } catch (_: Throwable) { null }
                 val bmp = bytes?.let {
                     try {
                         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeByteArray(it, 0, it.size, o)
-                        var s = 1
-                        while (o.outWidth / (s * 2) >= px) s *= 2
-                        BitmapFactory.decodeByteArray(it, 0, it.size, BitmapFactory.Options().apply { inSampleSize = s })
+                        val s = sampleSize(o.outWidth, o.outHeight, px)
+                        if (s == 0) null else BitmapFactory.decodeByteArray(it, 0, it.size, BitmapFactory.Options().apply { inSampleSize = s })
                     } catch (_: Throwable) { null }
                 }
                 main.post { done(bmp) }

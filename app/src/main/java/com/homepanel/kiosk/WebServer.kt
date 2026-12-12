@@ -13,8 +13,10 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Mini serveur HTTP (sans dépendance) qui sert la page de configuration
@@ -32,9 +34,10 @@ class WebServer(private val app: App) {
     @Volatile var port = 0
         private set
     private val main = Handler(Looper.getMainLooper())
-    private val lock = Any()
-    private var failures = 0
-    private var lockedUntil = 0L
+    private val tries = PinTries()
+    /** Connexions ouvertes, et l'heure de leur arrivée. */
+    private val clients = ConcurrentHashMap<Socket, Long>()
+    private val uploading = AtomicBoolean()
     private val releaseCatalog = Runnable { app.catalog = null }
 
     val isRunning get() = server != null
@@ -60,9 +63,34 @@ class WebServer(private val app: App) {
 
     private fun acceptLoop(ss: ServerSocket) {
         while (!ss.isClosed) {
-            val s = try { ss.accept() } catch (_: IOException) { break }
-            Thread({ handle(s) }, "web-req").apply { isDaemon = true; start() }
+            val s = try { ss.accept() } catch (_: IOException) {
+                // Une erreur passagère (trop de fichiers ouverts) ne ferme pas la page jusqu'au prochain démarrage.
+                if (ss.isClosed) break
+                SystemClock.sleep(200); continue
+            }
+            try {
+                if (!admit(s)) { s.close(); continue }
+                Thread({ try { handle(s) } finally { clients.remove(s) } }, "web-req").apply { isDaemon = true; start() }
+            } catch (_: Throwable) { // plus de mémoire pour un fil : on laisse tomber cette demande, pas l'application
+                clients.remove(s)
+                try { s.close() } catch (_: IOException) {}
+            }
         }
+    }
+
+    /**
+     * Fait une place à la connexion [s], ou faux si tout est pris : chacune occupe un fil et de la mémoire, et un seul appareil du Wi-Fi
+     * pouvait en ouvrir jusqu'à arrêter l'app. Complet, on ferme la plus ancienne si elle traîne depuis plus d'une minute.
+     */
+    private fun admit(s: Socket): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (clients.size >= MAX_CLIENTS) {
+            val old = clients.entries.minByOrNull { it.value }?.takeIf { now - it.value > 60_000L }?.key ?: return false
+            clients.remove(old)
+            try { old.close() } catch (_: IOException) {}
+        }
+        clients[s] = now
+        return true
     }
 
     // ------------------------------------------------------------ HTTP
@@ -77,31 +105,34 @@ class WebServer(private val app: App) {
                 val method = parts[0]
                 val path = parts[1].substringBefore('?')
                 val headers = HashMap<String, String>()
+                var lines = 0
                 while (true) {
                     val l = readLine(input) ?: return
                     if (l.isEmpty()) break
+                    if (++lines > 64) return // un navigateur en envoie une vingtaine ; une suite sans fin remplirait la mémoire
                     val i = l.indexOf(':')
                     if (i > 0) headers[l.substring(0, i).trim().lowercase()] = l.substring(i + 1).trim()
                 }
                 val len = headers["content-length"]?.toIntOrNull() ?: 0
-                if (method == "POST" && path == "/api/update/upload") { respond(s, upload(headers, input, len)); return }
-                if (method == "POST" && path == "/api/wallpaper/upload") { respond(s, uploadWallpaper(headers, input, len)); return }
-                if (method == "POST" && path == "/api/avatar/upload") { respond(s, uploadAvatar(headers, input, len, java.net.URLDecoder.decode(headers["x-entity"].orEmpty(), "UTF-8"))); return }
-                if (len > 2_000_000) { respond(s, Reply(413, JSON, err(tr("Requête trop grosse")))); return }
-                val body = ByteArray(len)
-                var off = 0
-                while (off < len) {
-                    val n = input.read(body, off, len - off)
-                    if (n < 0) break
-                    off += n
+                // Avec un code PIN, un site Internet ne peut rien demander : la page peut alors s'ouvrir par n'importe quel nom.
+                if (app.config.pin.isEmpty() && !Guard.localHost(headers["host"], app.config.url)) {
+                    respond(s, Reply(403, "text/plain", tr("Ouvrez cette page avec l'adresse IP de la tablette, ou choisissez un code PIN sur la tablette (Réglages, Accès) : sans lui, un site Internet pourrait se faire passer pour elle.")))
+                    return
                 }
+                val who = s.inetAddress?.hostAddress.orEmpty()
+                if (method == "POST" && path == "/api/update/upload") { respond(s, upload(headers, input, len, who)); return }
+                if (method == "POST" && path == "/api/wallpaper/upload") { respond(s, uploadWallpaper(headers, input, len, who)); return }
+                if (method == "POST" && path == "/api/avatar/upload") { respond(s, uploadAvatar(headers, input, len, java.net.URLDecoder.decode(headers["x-entity"].orEmpty(), "UTF-8"), who)); return }
+                if (len > 2_000_000) { respond(s, Reply(413, JSON, err(tr("Requête trop grosse")))); return }
+                val body = readBody(input, len)
+                // Throwable : des milliers de crochets imbriqués font déborder la pile du lecteur JSON, et l'erreur fermait l'application.
                 val reply = try {
-                    route(method, path, headers, String(body, 0, off, Charsets.UTF_8))
-                } catch (e: Exception) {
+                    route(method, path, headers, String(body, Charsets.UTF_8), who)
+                } catch (e: Throwable) {
                     Reply(400, JSON, err(e.message ?: tr("Requête invalide")))
                 }
                 respond(s, reply)
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
         }
     }
@@ -135,7 +166,7 @@ class WebServer(private val app: App) {
 
     // ------------------------------------------------------------ API
 
-    private fun route(method: String, path: String, headers: Map<String, String>, body: String): Reply {
+    private fun route(method: String, path: String, headers: Map<String, String>, body: String, who: String): Reply {
         if (method == "GET" && (path == "/" || path == "/index.html")) {
             val html = app.assets.open("config.html").use { it.readBytes().toString(Charsets.UTF_8) }
             return Reply(200, "text/html", html)
@@ -150,7 +181,11 @@ class WebServer(private val app: App) {
         // une mise à jour. Sans code d'accès, comme les traductions : elle ne dit rien de la maison.
         if (method == "GET" && path == "/api/build") return ok(JSONObject().put("build", buildStamp))
 
-        checkPin(headers["x-pin"])?.let { return it }
+        // Lu une seule fois : un code posé pendant que la demande est en route ne doit pas passer pour un code donné par elle.
+        val pin = app.config.pin
+        checkPin(pin, headers["x-pin"], who)?.let { return it }
+        /** La demande vient de quelqu'un qui connaît le code PIN (et non d'une tablette qui n'en a pas). */
+        val known = pin.isNotEmpty()
         // Protection CSRF simple : l'API n'accepte que les requêtes JSON de la page elle-même.
         if (method == "POST" && headers["content-type"]?.startsWith("application/json") != true) {
             return Reply(400, JSON, err(tr("Type de contenu invalide")))
@@ -159,12 +194,16 @@ class WebServer(private val app: App) {
 
         return when ("$method $path") {
             "GET /api/state" -> ok(onMain { state() })
-            "POST /api/connection" -> refuseLeak(req) ?: ok(onMain {
+            // Vérifier et changer d'un seul trait, sur le fil principal : entre les deux, une autre demande (quitter la démo) changeait la donne.
+            "POST /api/connection" -> onMain {
                 val cfg = app.config
-                var u = req.str("url").trim().trimEnd('/')
+                var u = Guard.scheme(req.str("url")).trimEnd('/')
                 if (u.isNotEmpty() && !u.startsWith("http://") && !u.startsWith("https://")) u = "http://$u"
+                if (u.isNotEmpty() && Guard.origin(u).isEmpty()) return@onMain Reply(400, JSON, err(tr("Adresse invalide")))
+                refuseLeak(req, known)?.let { return@onMain it }
                 val t = req.str("token").trim()
-                if (cfg.pin.isEmpty() && Guard.moves(cfg.url, u, saved = true, given = false)) cfg.keepAddresses()
+                val broker = cfg.mqttHost
+                if (!known && Guard.moves(cfg.url, u, saved = true, given = false)) cfg.keepAddresses()
                 // Le jeton d'abord : jamais l'ancien jeton avec la nouvelle adresse.
                 if (t.isNotEmpty()) cfg.token = t
                 if (u.isNotEmpty()) cfg.url = u
@@ -172,9 +211,11 @@ class WebServer(private val app: App) {
                 if (cfg.demo) app.markDemo(false) // se connecter pour de vrai quitte la démo (et ses notifications d'exemple)
                 if (cfg.isConfigured || app.ha.demo) app.ha.configure(cfg.url, cfg.token)
                 app.ha.setEntities(cfg.allEntityIds())
+                // Sans adresse à lui, MQTT suit Home Assistant : il restait sur l'ancienne machine, ou arrêté après une première installation.
+                if (cfg.mqttHost != broker) app.mqtt.restart()
                 app.notifyConfigChanged()
-                state()
-            })
+                ok(state())
+            }
             "POST /api/update/check" -> {
                 val latch = CountDownLatch(1)
                 main.post { app.updater.check { latch.countDown() } }
@@ -183,8 +224,7 @@ class WebServer(private val app: App) {
             }
             "POST /api/update/install" -> ok(onMain { app.updater.installLatest(); updateState() })
             "POST /api/notify" -> ok(onMain {
-                val m = req.optString("message")
-                app.receiveNotice(m)
+                app.receiveNotice(Guard.notice(req.optString("message"), known))
                 JSONObject().put("ok", true)
             })
             "POST /api/notes/add" -> ok(onMain { JSONObject().put("ok", FamilyNotes.add(app, req.str("text"), req.str("author"), req.str("keep"))).put("notes", FamilyNotes.toJson(FamilyNotes.all(app))) })
@@ -194,24 +234,26 @@ class WebServer(private val app: App) {
             "POST /api/safety/test" -> ok(onMain { app.safety.test(req.optBoolean("keepVolume"), req.optBoolean("leak")); JSONObject().put("ok", true) })
             "POST /api/alert/test" -> ok(onMain { app.alerts.test(req.str("camera"), req.optBoolean("ring")); JSONObject().put("ok", true) })
             "POST /api/demo" -> ok(onMain { app.setDemo(req.optBoolean("on")); state() })
-            "POST /api/rooms" -> {
+            "POST /api/rooms" -> onMain {
                 val cfg = app.config
                 // Refuse une liste basée sur une ancienne version (page périmée ou autre appareil).
                 if (req.optInt("rev", -1) != cfg.roomsRev) {
-                    return Reply(409, JSON, onMain { state() }.put("error", tr("Les pièces ont été modifiées ailleurs : liste rechargée.")).toString())
+                    return@onMain Reply(409, JSON, state().put("error", tr("Les pièces ont été modifiées ailleurs : liste rechargée.")).toString())
                 }
-                ok(onMain {
                 val parsed = cfg.parseRooms(req.getJSONArray("rooms"))
                 cfg.rooms.clear()
                 cfg.rooms.addAll(parsed)
                 cfg.saveRooms()
                 app.ha.setEntities(cfg.allEntityIds())
                 app.notifyConfigChanged()
-                state()
-            })
+                ok(state())
             }
-            "POST /api/settings" -> (if (app.config.demo) null else refuseLeak(req)) ?: refuseFirstPin(req) ?: ok(onMain {
+            "POST /api/settings" -> onMain {
                 val cfg = app.config
+                val refused = (if (cfg.demo) null else refuseLeak(req, known)) ?: refuseFirstPin(req, known)
+                if (refused != null) return@onMain refused
+                val newPin = if (!req.has("pin")) null else Guard.newPin(req.str("pin"), cfg.pin)
+                    ?: return@onMain Reply(400, JSON, err(tr("Le code doit contenir de 4 à 12 chiffres.")))
                 // Arrière-plan : un thème OU un fond d'écran. Choisir l'un retire l'autre.
                 when (req.str("background")) { "theme" -> cfg.chooseTheme(); "wallpaper" -> cfg.chooseWallpaper() }
                 if (req.has("wallpaper")) req.str("wallpaper").let { k ->
@@ -265,6 +307,7 @@ class WebServer(private val app: App) {
                 if (req.has("recycleKeyword")) cfg.recycleKeyword = req.str("recycleKeyword")
                 if (req.has("wasteKeyword")) cfg.wasteKeyword = req.str("wasteKeyword")
                 if (req.has("peakCalendar")) cfg.peakCalendar = req.str("peakCalendar")
+                if (!cfg.demo && req.has("coverPrice")) req.str("coverPrice").let { if (it.isEmpty() || it.startsWith("sensor.")) { cfg.coverPrice = it; app.ha.setEntities(cfg.allEntityIds()) } }
                 if (req.has("peakReminder")) cfg.peakReminder = req.optInt("peakReminder", 60)
                 req.optJSONArray("weatherAlerts")?.let { a -> cfg.weatherAlerts = (0 until a.length()).map { a.getString(it) } }
                 if (!cfg.demo) req.optJSONArray("shortcuts")?.let { a -> cfg.shortcuts = (0 until a.length()).map { a.getString(it) }; app.refreshShortcutAreas() }
@@ -319,7 +362,7 @@ class WebServer(private val app: App) {
                 if (req.has("scoreAfter")) cfg.scoreAfter = req.optInt("scoreAfter", 8)
                 if (!cfg.demo) req.optJSONArray("wakeSensors")?.let { a -> cfg.wakeSensors = (0 until a.length()).map { a.getString(it) }.filter { it.startsWith("binary_sensor.") }; app.ha.setEntities(cfg.allEntityIds()) }
                 if (!cfg.demo) req.optJSONArray("ambientLights")?.let { a -> cfg.ambientLights = (0 until a.length()).map { a.getString(it) }.filter { it.startsWith("light.") }; app.ha.setEntities(cfg.allEntityIds()) }
-                if (req.has("pin")) cfg.pin = req.str("pin").filter { it.isDigit() }.take(12)
+                if (newPin != null) cfg.pin = newPin
                 // Accueil : météo, calendriers, personnes, ordre des paliers
                 var subs = false
                 if (req.has("weather")) { cfg.weatherEntity = req.str("weather"); subs = true }
@@ -344,12 +387,12 @@ class WebServer(private val app: App) {
                 }
                 if (mqttRestart) app.mqtt.restart()
                 app.notifyConfigChanged()
-                state()
-            })
+                ok(state())
+            }
             "POST /api/export" -> {
                 if (app.config.demo) return Reply(409, JSON, err(tr("Quittez le mode démo pour exporter votre configuration.")))
                 // Le jeton et les mots de passe ne sortent de la tablette que pour quelqu'un qui connaît le code PIN.
-                if (req.optBoolean("secrets") && app.config.pin.isEmpty())
+                if (req.optBoolean("secrets") && !known)
                     return Reply(403, JSON, err(tr("Choisissez d'abord un code PIN sur la tablette (Réglages, Accès) : sans lui, n'importe quel appareil du Wi-Fi pourrait télécharger ces accès.")))
                 ok(onMain { app.config.exportJson(req.optBoolean("secrets")) })
             }
@@ -363,7 +406,7 @@ class WebServer(private val app: App) {
             "POST /api/playlog/clear" -> ok(onMain { PlayLog.clear(); playLog() })
             // Refuser (ou rétablir) l'affiche trouvée pour un titre : on ne la cherchera plus, le logo de la chaîne la remplace.
             "POST /api/poster/reject" -> ok(onMain {
-                val key = req.str("search")
+                val key = req.str("search").take(200)
                 if (key.isNotBlank() && !app.config.demo) { app.config.posterRejected = if (req.optBoolean("on", true)) app.config.posterRejected + key else app.config.posterRejected - key; Posters.forget(key) }
                 playLog()
             })
@@ -388,19 +431,19 @@ class WebServer(private val app: App) {
                 Reply(200, JSON, text)
             }
             "POST /api/restore" -> {
-                if (app.config.demo) return Reply(409, JSON, err(tr("Quittez le mode démo pour importer une sauvegarde.")))
                 val data = req.optJSONObject("config") ?: return Reply(400, JSON, err(tr("Fichier vide")))
-                ok(onMain {
+                onMain {
                     val cfg = app.config
+                    if (cfg.demo) return@onMain Reply(409, JSON, err(tr("Quittez le mode démo pour importer une sauvegarde.")))
                     val oldUrl = cfg.url; val oldToken = cfg.token
-                    cfg.importJson(data, trusted = cfg.pin.isNotEmpty())
+                    cfg.importJson(data, trusted = known)
                     if (cfg.url != oldUrl || cfg.token != oldToken) app.ha.configure(cfg.url, cfg.token)
                     app.ha.setEntities(cfg.allEntityIds())
                     app.mqtt.restart()
                     app.updateWebServer()
                     app.notifyConfigChanged()
-                    state()
-                })
+                    ok(state())
+                }
             }
             "GET /api/photo-sources" -> {
                 // Favoris et albums Immich (clé API de l'app) pour le cadre photo.
@@ -417,7 +460,9 @@ class WebServer(private val app: App) {
                 if (url.isEmpty()) return ok(JSONObject().put("ok", false).put("error", tr("Lien invalide")))
                 val latch = java.util.concurrent.CountDownLatch(1)
                 var feed: Feeds.Feed? = null
-                android.os.Handler(android.os.Looper.getMainLooper()).post { Feeds.load(url, force = true) { feed = it; latch.countDown() } }
+                // « quiet » : vérification que la page fait d'elle-même en s'ouvrant ; les nouvelles déjà lues suffisent.
+                val force = !req.optBoolean("quiet")
+                android.os.Handler(android.os.Looper.getMainLooper()).post { Feeds.load(url, force) { feed = it; latch.countDown() } }
                 latch.await(30, java.util.concurrent.TimeUnit.SECONDS)
                 val f = feed ?: return ok(JSONObject().put("ok", false).put("error", tr("Pas de réponse")))
                 val first = f.items.firstOrNull()
@@ -432,27 +477,30 @@ class WebServer(private val app: App) {
                 val ids = req.optJSONArray("ids")
                 if (ids != null && !app.config.demo) for (i in 0 until ids.length()) Avatars.preview(app, ids.getString(i))?.let { put(ids.getString(i), it) }
             })
-            "POST /api/avatar/delete" -> ok(onMain {
+            "POST /api/avatar/delete" -> onMain {
+                if (app.config.demo) return@onMain Reply(409, JSON, err(tr("Quittez le mode démo pour changer la photo.")))
                 val id = req.str("id"); Avatars.delete(app, id)
                 val cfg = app.config; cfg.personPhotos = cfg.personPhotos.apply { remove(id) }
-                app.notifyConfigChanged(); state()
-            })
+                app.notifyConfigChanged(); ok(state())
+            }
             "POST /api/wallpaper/next" -> ok(onMain { app.refreshImmichWallpaper(force = true); state() })
-            "POST /api/wallpaper/delete" -> ok(onMain {
+            "POST /api/wallpaper/delete" -> onMain {
+                if (app.config.demo) return@onMain Reply(409, JSON, err(tr("Quittez le mode démo pour changer la photo.")))
                 PhotoWallpaper.delete(app)
                 val cfg = app.config
                 if (cfg.wallpaper == PhotoWallpaper.KEY) cfg.wallpaper = "nuit"
                 cfg.wallpaperRev = System.currentTimeMillis()
                 app.notifyConfigChanged()
-                state()
-            })
+                ok(state())
+            }
             "POST /api/attrs" -> {
                 // Une entité vue de près : ses attributs texte (sources « texte » de Ce matin), son état et les états
                 // qu'elle peut prendre (liste déroulante, sélecteur), pour les pastilles personnalisées.
                 val id = req.str("entity")
                 val cfg = app.config
                 val out = JSONObject().put("attributes", JSONArray()).put("options", JSONArray()).put("state", "").put("name", "")
-                if (id.isEmpty()) return ok(out)
+                // L'identifiant finit dans une adresse de Home Assistant : rien d'autre qu'une entité.
+                if (!EntityId.valid(id)) return ok(out)
                 // Copie faite sur le fil principal : les attributs d'une entité y sont modifiés en continu.
                 val known = onMain { app.ha.states[id]?.let { JSONObject().put("state", it.state).put("attributes", JSONObject(it.attrs.toString())) } }
                 val obj = known ?: if (app.ha.demo) null else try {
@@ -468,12 +516,17 @@ class WebServer(private val app: App) {
                     for (k in a.keys()) {
                         val v = a.opt(k)
                         if (k in setOf("friendly_name", "icon", "attribution", "unit_of_measurement", "device_class", "state_class")) continue
-                        if (v is String && v.length >= 40) attrs.put(JSONObject().put("name", k).put("preview", v.take(80)))
+                        if (v is String && Guard.readableText(k, v)) attrs.put(JSONObject().put("name", k).put("preview", v.take(80)))
                     }
                 } catch (_: Exception) {}
                 ok(out.put("attributes", attrs))
             }
-            "POST /api/crash/test" -> ok(onMain { app.testCrash(); JSONObject().put("ok", true) })
+            "POST /api/crash/test" -> {
+                // Deux arrêts en moins de deux minutes : l'app ne se rouvre plus d'elle-même (voir App.guardNetworkThreads).
+                if (System.currentTimeMillis() - (CrashLog.last(app)?.time ?: 0L) < 120_000L)
+                    return Reply(409, JSON, err(tr("L'app vient déjà de redémarrer : attendez deux minutes avant un autre essai.")))
+                ok(onMain { app.testCrash(); JSONObject().put("ok", true) })
+            }
             "POST /api/catalog/refresh" -> {
                 onMain { app.catalog = null }
                 val cat = loadCatalog() ?: return Reply(502, JSON, err(lastCatalogError ?: tr("Liste indisponible")))
@@ -496,28 +549,24 @@ class WebServer(private val app: App) {
         }
     }
 
-    /** Sans code PIN, un jeton ou un mot de passe enregistré ne suit pas une adresse qui change de machine. */
-    private fun refuseLeak(req: JSONObject): Reply? = if (app.config.pin.isNotEmpty() || !Guard.leaks(app.config, req)) null
+    /** Sans code PIN ([known] faux), un jeton ou un mot de passe enregistré ne suit pas une adresse qui change de machine. */
+    private fun refuseLeak(req: JSONObject, known: Boolean): Reply? = if (known || !Guard.leaks(app.config, req)) null
         else Reply(400, JSON, err(tr("L'adresse change de machine : entrez aussi le jeton ou le mot de passe. Sans code PIN, celui qui est enregistré ne la suit pas.")))
 
     /** Le premier code PIN se choisit sur la tablette : sinon, n'importe quel appareil du Wi-Fi pourrait en poser un. */
-    private fun refuseFirstPin(req: JSONObject): Reply? = if (!req.has("pin") || app.config.pin.isNotEmpty() || req.str("pin").none { it.isDigit() }) null
+    private fun refuseFirstPin(req: JSONObject, known: Boolean): Reply? = if (!req.has("pin") || known || req.str("pin").none { it.isDigit() }) null
         else Reply(403, JSON, err(tr("Le premier code PIN se choisit sur la tablette : Réglages, Accès.")))
 
-    private fun checkPin(given: String?): Reply? {
-        val pin = app.config.pin
-        if (pin.isEmpty()) return null
-        val now = SystemClock.elapsedRealtime()
-        synchronized(lock) {
-            if (now < lockedUntil) return Reply(429, JSON, err(tr("Trop d'essais. Patientez une minute.")))
-            if (given != pin) {
-                failures++
-                if (failures >= 5) { failures = 0; lockedUntil = now + 60_000 }
-                return Reply(401, JSON, err(tr("Code PIN requis")))
-            }
-            failures = 0
-        }
-        return null
+    /** Null si la demande peut continuer. [pin] : le code de la tablette ; [given] : celui de la demande, venue de l'appareil [who]. */
+    private fun checkPin(pin: String, given: String?, who: String): Reply? {
+        if (pin.isEmpty() && !app.config.pinUnreadable) return null
+        // La page s'ouvre toujours sans code, pour savoir s'il en faut un : ce n'est pas un essai.
+        if (pin.isEmpty() || given.isNullOrEmpty()) return Reply(401, JSON, err(tr("Code PIN requis")))
+        val wait = tries.attempt(who, given == pin, SystemClock.elapsedRealtime())
+        if (wait == PinTries.WRONG) return Reply(401, JSON, err(tr("Code PIN requis")))
+        if (wait <= 0) return null
+        val min = (wait + 59_999) / 60_000
+        return Reply(429, JSON, err(if (min <= 1) tr("Trop d'essais. Patientez une minute.") else tr("Trop d'essais. Réessayez dans") + " $min min."))
     }
 
     private fun state(): JSONObject {
@@ -557,7 +606,7 @@ class WebServer(private val app: App) {
                 .put("persons", JSONArray(cfg.persons)).put("personPhotos", cfg.personPhotos)
                 .put("recycleCalendar", cfg.recycleCalendar).put("wasteCalendar", cfg.wasteCalendar)
                 .put("recycleKeyword", cfg.recycleKeyword).put("wasteKeyword", cfg.wasteKeyword)
-                .put("peakCalendar", cfg.peakCalendar).put("peakReminder", cfg.peakReminder)
+                .put("peakCalendar", cfg.peakCalendar).put("coverPrice", cfg.coverPrice).put("peakReminder", cfg.peakReminder)
                 .put("weatherAlerts", JSONArray(cfg.weatherAlerts)).put("shortcuts", JSONArray(cfg.shortcuts))
                 // Une scène est-elle ajoutée comme appareil d'une pièce ? (Sinon, la ligne des tuiles du tableau des raccourcis est inutile.)
                 .put("sceneTiles", cfg.rooms.any { r -> r.entities.any { Launch.applies(it.id) } })
@@ -719,11 +768,7 @@ class WebServer(private val app: App) {
         return result!!.getOrThrow()
     }
 
-    private fun haOrigin(): String {
-        val u = android.net.Uri.parse(app.config.url)
-        val host = u.host ?: return ""
-        return "${u.scheme ?: "http"}://$host" + (if (u.port > 0) ":${u.port}" else "")
-    }
+    private fun haOrigin(): String = Guard.origin(app.config.url)
 
     private fun ok(o: JSONObject) = Reply(200, JSON, o.toString())
     private fun updateState(): JSONObject {
@@ -737,77 +782,106 @@ class WebServer(private val app: App) {
      * Réception d'un APK (corps binaire). Le type de contenu particulier oblige le navigateur
      * à une vérification préalable (CORS) qu'aucun autre site ne peut passer : protection CSRF.
      */
-    private fun upload(headers: Map<String, String>, input: InputStream, len: Int): Reply {
-        checkPin(headers["x-pin"])?.let { return it }
+    private fun upload(headers: Map<String, String>, input: InputStream, len: Int, who: String): Reply {
+        fun refuse(r: Reply) = r.also { drain(input, len) }
+        checkPin(app.config.pin, headers["x-pin"], who)?.let { return refuse(it) }
         if (headers["content-type"]?.startsWith("application/vnd.android.package-archive") != true)
-            return Reply(400, JSON, err(tr("Type de contenu invalide")))
+            return refuse(Reply(400, JSON, err(tr("Type de contenu invalide"))))
         if (len <= 0 || len > 150_000_000) return Reply(413, JSON, err(tr("Fichier vide ou trop gros")))
-        val file = java.io.File(app.cacheDir, "upload.apk")
-        file.outputStream().use { out ->
-            val buf = ByteArray(64 * 1024)
-            var left = len
-            while (left > 0) {
-                val n = input.read(buf, 0, minOf(buf.size, left))
-                if (n < 0) break
-                out.write(buf, 0, n); left -= n
+        return alone {
+            val file = java.io.File(app.cacheDir, "upload.apk")
+            file.outputStream().use { out ->
+                val buf = ByteArray(64 * 1024)
+                var left = len
+                while (left > 0) {
+                    val n = input.read(buf, 0, minOf(buf.size, left))
+                    if (n < 0) break
+                    out.write(buf, 0, n); left -= n
+                }
+                if (left > 0) { file.delete(); return@alone Reply(400, JSON, err(tr("Envoi interrompu"))) }
             }
-            if (left > 0) { file.delete(); return Reply(400, JSON, err(tr("Envoi interrompu"))) }
-        }
-        val error = onMain { app.updater.installFile(file) }
-        return if (error != null) Reply(400, JSON, err(error)) else ok(onMain { updateState() })
+            val error = onMain { app.updater.installFile(file) }
+            if (error != null) Reply(400, JSON, err(error)) else ok(onMain { updateState() })
+        } ?: refuse(busyUpload())
     }
 
+    /**
+     * Un refus est envoyé après avoir lu le fichier reçu (s'il est de taille raisonnable) : sinon le navigateur voit une connexion
+     * coupée au lieu du message d'erreur.
+     */
+    private fun drain(input: InputStream, len: Int) {
+        if (len !in 1..30_000_000) return
+        val buf = ByteArray(64 * 1024); var left = len
+        while (left > 0) { val n = input.read(buf, 0, minOf(buf.size, left)); if (n < 0) break; left -= n }
+    }
+
+    /** Un seul envoi de fichier à la fois ([receive]), sinon null : une photo occupe toute sa taille en mémoire, et deux APK s'écriraient l'un sur l'autre. */
+    private fun alone(receive: () -> Reply): Reply? {
+        if (!uploading.compareAndSet(false, true)) return null
+        try { return receive() } finally { uploading.set(false) }
+    }
+
+    private fun busyUpload() = Reply(429, JSON, err(tr("Un autre envoi est en cours : réessayez dans un instant.")))
+
     /** Reçoit une image (corps binaire) et en fait le fond d'écran « Ma photo ». */
-    private fun uploadWallpaper(headers: Map<String, String>, input: InputStream, len: Int): Reply {
-        // Un refus est envoyé après avoir lu le fichier reçu (s'il est de taille raisonnable) : sinon le navigateur
-        // voit une connexion coupée au lieu du message d'erreur.
-        fun refuse(r: Reply): Reply {
-            if (len in 1..30_000_000) { val buf = ByteArray(64 * 1024); var left = len; while (left > 0) { val n = input.read(buf, 0, minOf(buf.size, left)); if (n < 0) break; left -= n } }
-            return r
-        }
-        checkPin(headers["x-pin"])?.let { return refuse(it) }
+    private fun uploadWallpaper(headers: Map<String, String>, input: InputStream, len: Int, who: String): Reply {
+        fun refuse(r: Reply) = r.also { drain(input, len) }
+        checkPin(app.config.pin, headers["x-pin"], who)?.let { return refuse(it) }
         if (headers["content-type"]?.startsWith("image/") != true) return refuse(Reply(400, JSON, err(tr("Type de contenu invalide"))))
         if (app.config.demo) return refuse(Reply(409, JSON, err(tr("Quittez le mode démo pour changer la photo."))))
         if (len <= 0 || len > 25_000_000) return refuse(Reply(413, JSON, err(tr("Fichier vide ou trop gros"))))
-        val bytes = ByteArray(len)
-        var off = 0
-        while (off < len) { val n = input.read(bytes, off, len - off); if (n < 0) break; off += n }
-        if (off < len) return Reply(400, JSON, err(tr("Envoi interrompu")))
-        PhotoWallpaper.save(app, bytes)?.let { return Reply(400, JSON, err(it)) }
-        return ok(onMain {
-            app.config.wallpaperRev = System.currentTimeMillis()
-            app.config.chooseWallpaper(PhotoWallpaper.KEY)
-            app.notifyConfigChanged()
-            state()
-        })
+        return alone {
+            val bytes = readBody(input, len)
+            if (bytes.size < len) return@alone Reply(400, JSON, err(tr("Envoi interrompu")))
+            PhotoWallpaper.save(app, bytes)?.let { return@alone Reply(400, JSON, err(it)) }
+            ok(onMain {
+                app.config.wallpaperRev = System.currentTimeMillis()
+                app.config.chooseWallpaper(PhotoWallpaper.KEY)
+                app.notifyConfigChanged()
+                state()
+            })
+        } ?: refuse(busyUpload())
     }
 
     /** Reçoit une image (corps binaire) pour l'avatar de la présence nommée dans l'en-tête X-Entity. */
-    private fun uploadAvatar(headers: Map<String, String>, input: InputStream, len: Int, id: String): Reply {
-        fun refuse(r: Reply): Reply {
-            if (len in 1..30_000_000) { val buf = ByteArray(64 * 1024); var left = len; while (left > 0) { val n = input.read(buf, 0, minOf(buf.size, left)); if (n < 0) break; left -= n } }
-            return r
-        }
-        checkPin(headers["x-pin"])?.let { return refuse(it) }
+    private fun uploadAvatar(headers: Map<String, String>, input: InputStream, len: Int, id: String, who: String): Reply {
+        fun refuse(r: Reply) = r.also { drain(input, len) }
+        checkPin(app.config.pin, headers["x-pin"], who)?.let { return refuse(it) }
         if (headers["content-type"]?.startsWith("image/") != true) return refuse(Reply(400, JSON, err(tr("Type de contenu invalide"))))
         if (app.config.demo) return refuse(Reply(409, JSON, err(tr("Quittez le mode démo pour changer la photo."))))
         if (id.isEmpty() || id !in app.config.persons) return refuse(Reply(400, JSON, err(tr("Requête invalide"))))
         if (len <= 0 || len > 25_000_000) return refuse(Reply(413, JSON, err(tr("Fichier vide ou trop gros"))))
-        val bytes = ByteArray(len)
-        var off = 0
-        while (off < len) { val n = input.read(bytes, off, len - off); if (n < 0) break; off += n }
-        if (off < len) return Reply(400, JSON, err(tr("Envoi interrompu")))
-        Avatars.save(app, id, bytes)?.let { return Reply(400, JSON, err(it)) }
-        return ok(onMain {
-            val cfg = app.config; cfg.personPhotos = cfg.personPhotos.put(id, Avatars.UPLOAD)
-            app.notifyConfigChanged(); state()
-        })
+        return alone {
+            val bytes = readBody(input, len)
+            if (bytes.size < len) return@alone Reply(400, JSON, err(tr("Envoi interrompu")))
+            Avatars.save(app, id, bytes)?.let { return@alone Reply(400, JSON, err(it)) }
+            ok(onMain {
+                val cfg = app.config; cfg.personPhotos = cfg.personPhotos.put(id, Avatars.UPLOAD)
+                app.notifyConfigChanged(); state()
+            })
+        } ?: refuse(busyUpload())
     }
 
     private fun err(msg: String) = JSONObject().put("error", msg).toString()
 
     companion object {
         private const val JSON = "application/json"
+        private const val MAX_CLIENTS = 24
+
+        /**
+         * Lit les [len] octets d'une demande à mesure qu'ils arrivent : la taille annoncée par un inconnu ne réserve rien d'avance. Le
+         * résultat est plus court si l'envoi est coupé.
+         */
+        fun readBody(input: InputStream, len: Int): ByteArray {
+            var buf = ByteArray(len.coerceIn(0, 64 * 1024)); var off = 0
+            while (off < len) {
+                if (off == buf.size) buf = buf.copyOf(minOf(len, buf.size * 2))
+                val n = input.read(buf, off, buf.size - off)
+                if (n < 0) break
+                off += n
+            }
+            return if (off == buf.size) buf else buf.copyOf(off)
+        }
 
         fun localIp(): String? = try {
             NetworkInterface.getNetworkInterfaces().toList()

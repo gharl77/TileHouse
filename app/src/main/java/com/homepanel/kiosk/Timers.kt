@@ -45,7 +45,7 @@ object KitchenTimers {
             for (t in done) { list.remove(t); onDone?.invoke(t) }
             if (done.isNotEmpty()) keep()
             changed()
-            if (list.isNotEmpty()) main.postDelayed(this, 1000)
+            if (running(list)) main.postDelayed(this, 1000)
         }
     }
 
@@ -64,7 +64,9 @@ object KitchenTimers {
     }
     fun cancel(t: KitchenTimer) { list.remove(t); restart() }
 
-    private fun restart() { keep(); main.removeCallbacks(tick); changed(); if (list.isNotEmpty()) main.postDelayed(tick, 1000) }
+    private fun restart() { keep(); main.removeCallbacks(tick); changed(); if (running(list)) main.postDelayed(tick, 1000) }
+    /** Une minuterie avance-t-elle ? Toutes en pause, rien ne change à l'écran : inutile de le redessiner chaque seconde. */
+    fun running(timers: List<KitchenTimer>) = timers.any { !it.paused }
     private fun keep() { save?.invoke(toJson(list, System.currentTimeMillis())) }
 
     /** Une minuterie finie pendant que l'application était arrêtée sonne encore si c'était il y a moins de dix minutes. */
@@ -273,8 +275,13 @@ class TimerPanel(private val act: MainActivity) : FrameLayout(act) {
 class TimerAlarm(private val ctx: Context) {
     companion object {
         private fun audio(ctx: Context) = ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-        /** Vrai si la sonnerie de fin serait inaudible (volume d'alarme à zéro). */
-        fun silent(ctx: Context) = try { audio(ctx).getStreamVolume(android.media.AudioManager.STREAM_ALARM) == 0 } catch (_: Exception) { false }
+        /** Vrai si la sonnerie de fin serait inaudible (volume d'alarme au plus bas). [loud] : pour la sirène, qui doit s'entendre de loin. */
+        fun silent(ctx: Context, loud: Boolean = false) = try {
+            val a = audio(ctx); val stream = android.media.AudioManager.STREAM_ALARM
+            tooLow(a.getStreamVolume(stream), if (android.os.Build.VERSION.SDK_INT >= 28) a.getStreamMinVolume(stream) else 0, a.getStreamMaxVolume(stream), loud)
+        } catch (_: Exception) { false }
+        /** Depuis Android 9, le volume d'alarme le plus bas est 1 et non 0. La sirène ([loud]) demande au moins la moitié du maximum. */
+        fun tooLow(volume: Int, min: Int, max: Int, loud: Boolean) = volume <= min || (loud && volume < max / 2)
         /** Remet le volume d'alarme aux deux tiers. */
         fun raiseVolume(ctx: Context) {
             try {
@@ -285,26 +292,35 @@ class TimerAlarm(private val ctx: Context) {
     }
 
     private var player: MediaPlayer? = null
+    private var backup: Siren? = null
     private val main = Handler(Looper.getMainLooper())
     private val autoStop = Runnable { stop() }
 
     fun start() {
         stop()
-        try {
-            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            player = MediaPlayer().apply {
-                setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-                setDataSource(ctx, uri)
-                isLooping = true
-                prepare(); start()
-            }
-        } catch (_: Exception) {}
+        ScreenWake.on(ctx)
+        // Sonnerie réglée sur « Aucune », ou fichier illisible : la minuterie finissait en silence. Le son des notifications, sinon deux bips.
+        if (!play(RingtoneManager.TYPE_ALARM) && !play(RingtoneManager.TYPE_NOTIFICATION)) backup = Siren(ctx).also { it.start(raise = false, soft = true) }
         main.postDelayed(autoStop, 120_000)
+    }
+
+    /** Joue en boucle la sonnerie [type] de la tablette ; faux si elle n'en a pas ou si elle ne se lit pas. */
+    private fun play(type: Int): Boolean {
+        val p = MediaPlayer()
+        return try {
+            p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            p.setDataSource(ctx, RingtoneManager.getDefaultUri(type))
+            p.isLooping = true
+            p.prepare(); p.start()
+            player = p
+            true
+        } catch (_: Exception) { p.release(); false }
     }
 
     fun stop() {
         main.removeCallbacks(autoStop)
         try { player?.stop() } catch (_: Exception) {}
         player?.release(); player = null
+        backup?.stop(); backup = null
     }
 }

@@ -64,6 +64,8 @@ object Avatars {
         for (id in ids) {
             val name = st[id]?.let { HomeText.personName(it) } ?: continue
             val p = personFor(id, name, choices, st) ?: guess(name)
+            // Prénom sans lettre latine : il n'y a rien à deviner (« person. » n'est pas un identifiant).
+            if (!EntityId.valid(p)) continue
             out += p
             val trackers = st[p]?.attrs?.optJSONArray("device_trackers") ?: continue
             for (i in 0 until trackers.length()) {

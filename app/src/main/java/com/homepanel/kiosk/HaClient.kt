@@ -42,7 +42,8 @@ class HaClient {
     private val main = Handler(Looper.getMainLooper())
     val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.SECONDS)
+        // Un serveur figé accepte la connexion sans jamais répondre. Une fois le WebSocket ouvert, OkHttp lève cette limite lui-même.
+        .readTimeout(20, TimeUnit.SECONDS)
         .pingInterval(25, TimeUnit.SECONDS)
         .build()
 
@@ -65,7 +66,11 @@ class HaClient {
     private var msgId = 1
     private val callbacks = HashMap<Int, (JSONObject) -> Unit>()
     private var entityIds: Set<String> = emptySet()
-    private var subscriptionId = -1
+    /** Abonnement aux états des entités [ids] ; [first] : son premier envoi, leur état complet, n'est pas encore arrivé. */
+    private class Subscription(val ids: List<String>) { var first = true }
+    /** Abonnements en cours, par identifiant de message : un seul d'habitude, plusieurs quand une liste a dû être coupée (voir [follow]). */
+    private val subs = HashMap<Int, Subscription>()
+    private val retrySubscribe = Runnable { if (status == Status.CONNECTED && !demo) subscribe() }
     private var retryDelay = 2000L
     private var stopped = true
     private val reconnectRunnable = Runnable { connect() }
@@ -96,7 +101,7 @@ class HaClient {
 
     fun configure(url: String, token: String) {
         if (demo) { demo = false; status = Status.IDLE }
-        this.url = url.trim().trimEnd('/')
+        this.url = Guard.scheme(url).trimEnd('/')
         this.token = token.trim()
         stopped = false
         disconnect()
@@ -127,7 +132,8 @@ class HaClient {
     private var coverIds: Set<String> = emptySet()
 
     private fun resubscribe() {
-        val all = requestedIds + extraIds + coverIds
+        // Un identifiant mal écrit dans un réglage (« laveuse ») ferait refuser toute la liste, détecteurs de fumée compris : on l'écarte.
+        val all = (requestedIds + extraIds + coverIds).filterTo(HashSet()) { EntityId.valid(it) }
         if (all == entityIds) return
         entityIds = all
         if (status == Status.CONNECTED && !demo) subscribe()
@@ -156,16 +162,27 @@ class HaClient {
      */
     fun renderTemplate(template: String, cb: (String?) -> Unit) {
         if (demo) { main.post { cb(Demo.template(template)) }; return }
+        var id = -1
         var done = false
-        val id = send(JSONObject().put("type", "render_template").put("template", template)) { res ->
-            if (!res.optBoolean("success", false) && !done) { done = true; cb(null) }
-        }
-        if (id <= 0) return
-        eventCallbacks[id] = { ev ->
+        var giveUp: Runnable? = null
+        fun finish(text: String?) {
+            if (done) return
+            done = true
             eventCallbacks.remove(id)
-            if (ev != null) send(JSONObject().put("type", "unsubscribe_events").put("subscription", id), null)
-            if (!done) { done = true; cb(ev?.opt("result")?.toString()) }
+            giveUp?.let { main.removeCallbacks(it) }
+            cb(text)
         }
+        id = send(JSONObject().put("type", "render_template").put("template", template)) { res ->
+            if (!res.optBoolean("success", false)) finish(null)
+        }
+        if (id <= 0 || done) return
+        eventCallbacks[id] = { ev ->
+            if (ev != null) unsubscribe(id)
+            finish(ev?.opt("result")?.toString())
+        }
+        // Un gabarit qui échoue pendant son calcul n'envoie jamais d'événement : sans limite, l'attente (et l'écran qu'elle retient)
+        // restait en mémoire. Tant que rien n'a répondu, la connexion est la même : sa coupure répond à toutes les attentes.
+        giveUp = Runnable { if (!done) { unsubscribe(id); finish(null) } }.also { main.postDelayed(it, 30_000) }
     }
 
     fun request(type: String, cb: (JSONObject) -> Unit) = send(JSONObject().put("type", type), cb)
@@ -213,10 +230,22 @@ class HaClient {
                 main.post { if (myGen == gen) { lastError = t.message ?: t.javaClass.simpleName; onSocketClosed() } }
             }
 
+            /** Home Assistant s'arrête et le dit. OkHttp attend notre réponse pour fermer : sans elle, on se croyait connecté 25 à 50 s de plus. */
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
+
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 main.post { if (myGen == gen) onSocketClosed() }
             }
         })
+        // Connexion acceptée mais jamais établie (serveur figé, puis relancé) : rien d'autre ne relancerait la tablette.
+        main.postDelayed({
+            if (myGen == gen && status == Status.CONNECTING) {
+                gen++ // ignore la fermeture qui suit
+                try { ws?.close(1000, null) } catch (_: Exception) {}
+                lastError = tr("Home Assistant ne répond pas")
+                onSocketClosed()
+            }
+        }, 45_000)
     }
 
     private fun handle(sock: WebSocket, msg: JSONObject) {
@@ -227,7 +256,7 @@ class HaClient {
                 retryDelay = 2000
                 lastError = null
                 msgId = 1
-                subscriptionId = -1
+                subs.clear()
                 setStatus(Status.CONNECTED)
                 subscribe()
                 request("get_config") { r -> r.optJSONObject("result")?.optString("location_name")?.trim()?.takeIf { it.isNotEmpty() }?.let { locationName = it } }
@@ -241,14 +270,17 @@ class HaClient {
                 setStatus(Status.AUTH_FAILED)
             }
             "result" -> callbacks.remove(msg.optInt("id"))?.invoke(msg)
-            "event" -> if (msg.optInt("id") == subscriptionId) msg.optJSONObject("event")?.let { applyEntities(it) }
+            "event" -> {
+                val sub = subs[msg.optInt("id")]
+                if (sub != null) msg.optJSONObject("event")?.let { applyEntities(it, sub) }
                 else eventCallbacks[msg.optInt("id")]?.invoke(msg.optJSONObject("event") ?: JSONObject())
+            }
         }
     }
 
     private fun onSocketClosed() {
         ws = null
-        subscriptionId = -1
+        subs.clear()
         failPending()
         setStatus(Status.DISCONNECTED)
         if (!stopped) {
@@ -265,7 +297,7 @@ class HaClient {
         // connexion sont ignorés (gen a changé) ; sans réponse du serveur, OkHttp la ferme lui-même après 60 s.
         try { ws?.close(1000, null) } catch (_: Exception) {}
         ws = null
-        subscriptionId = -1
+        subs.clear()
         failPending()
     }
 
@@ -301,22 +333,65 @@ class HaClient {
         return id
     }
 
+    private fun unsubscribe(id: Int) { send(JSONObject().put("type", "unsubscribe_events").put("subscription", id), null) }
+
     private fun subscribe() {
-        if (subscriptionId > 0) {
-            send(JSONObject().put("type", "unsubscribe_events").put("subscription", subscriptionId), null)
-            subscriptionId = -1
-        }
+        main.removeCallbacks(retrySubscribe)
+        lastError = null
+        val old = subs.keys.toList()
+        subs.clear()
+        for (id in old) unsubscribe(id)
         states.keys.retainAll(entityIds)
-        if (entityIds.isEmpty()) return
-        subscriptionId = send(
-            JSONObject().put("type", "subscribe_entities").put("entity_ids", JSONArray(entityIds.toList())),
-            null
-        )
+        follow(entityIds.toList())
+    }
+
+    /**
+     * Suit l'état des entités [ids]. Home Assistant accepte ou refuse la liste entière : pour un seul identifiant qui ne lui plaît
+     * pas, plus aucun état n'arrivait (tuiles figées, détecteurs de fumée sourds) et rien ne le disait. Une liste refusée est donc
+     * coupée en deux, jusqu'à isoler l'identifiant fautif : tous les autres restent suivis.
+     */
+    private fun follow(ids: List<String>) {
+        if (ids.isEmpty()) return
+        var id = -1
+        id = send(JSONObject().put("type", "subscribe_entities").put("entity_ids", JSONArray(ids))) { res ->
+            // Déjà remplacé par un autre abonnement, ou connexion perdue : ce refus ne concerne plus personne.
+            if (!res.optBoolean("success", false) && subs.remove(id) != null) {
+                val err = res.optJSONObject("error")
+                if (err?.optString("code") != "invalid_format") {
+                    // Rien à voir avec la liste (Home Assistant démarre…) : la couper n'y changerait rien, on la redemande un peu plus tard.
+                    lastError = err?.optString("message").orEmpty().ifEmpty { tr("Réponse inattendue de Home Assistant") }
+                    main.removeCallbacks(retrySubscribe)
+                    main.postDelayed(retrySubscribe, 30_000)
+                } else if (ids.size > 1) {
+                    follow(ids.subList(0, ids.size / 2))
+                    follow(ids.subList(ids.size / 2, ids.size))
+                } else lastError = tr("Entité refusée par Home Assistant") + I18n.colon + ids[0]
+                android.util.Log.w("TileHouse", "abonnement refusé (${ids.size} entités) : $err")
+            }
+        }
+        if (id > 0) subs[id] = Subscription(ids)
+    }
+
+    companion object {
+        /**
+         * Entités de [asked] que Home Assistant ne connaît plus : absentes de [sent], le premier envoi d'un abonnement, qui est complet.
+         * Elles gardaient leur dernier état (« Verrouillée ») comme s'il était à jour ; elles deviennent injoignables. On ne les
+         * retire pas : le retrait d'un détecteur arrêterait son alarme en cours.
+         */
+        internal fun markMissing(states: MutableMap<String, EntityState>, asked: List<String>, sent: JSONObject, now: Long): List<String> {
+            val gone = asked.filter { !sent.has(it) && states[it]?.silent == false }
+            for (id in gone) states[id]?.let { old -> states[id] = EntityState(id, "unavailable", old.attrs, now).also { it.known = old.state } }
+            return gone
+        }
     }
 
     /** Applique le format compressé de subscribe_entities : a = ajouts, c = changements, r = retraits. */
-    private fun applyEntities(ev: JSONObject) {
+    private fun applyEntities(ev: JSONObject, sub: Subscription) {
         val changed = HashSet<String>()
+        if (sub.first) {
+            sub.first = false
+            ev.optJSONObject("a")?.let { changed.addAll(markMissing(states, sub.ids, it, System.currentTimeMillis())) }
+        }
         ev.optJSONObject("a")?.let { a ->
             for (k in a.keys()) {
                 val o = a.optJSONObject(k) ?: continue

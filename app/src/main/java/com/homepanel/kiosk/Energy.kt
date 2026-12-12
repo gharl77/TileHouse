@@ -64,8 +64,11 @@ object Energy {
         if (steps.size < 2) return null
         val today = steps.filter { it.t >= midnight }
         if (today.size >= 3) {
-            val before = steps.lastOrNull { it.t < midnight } ?: today.first()
-            return Recent(maxOf(0.0, steps.last().v - before.v), true)
+            // On additionne les hausses : un compteur quotidien repart de zéro à minuit. Seule une forte baisse est une remise à zéro
+            // (la règle de Home Assistant) ; une petite est celle d'un compteur net, qui redescend quand la maison produit.
+            var sum = 0.0; var prev = (steps.lastOrNull { it.t < midnight } ?: today.first()).v
+            for (p in today) { sum += if (prev > 0 && p.v < 0.9 * prev) p.v else p.v - prev; prev = p.v }
+            return Recent(maxOf(0.0, sum), true)
         }
         return Recent(maxOf(0.0, steps.last().v - steps[steps.size - 2].v), false)
     }

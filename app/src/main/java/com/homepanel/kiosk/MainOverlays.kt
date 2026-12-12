@@ -85,14 +85,28 @@ internal fun MainActivity.showTimerDone(t: KitchenTimer) {
     todoPanel?.hide()
     morningPanel?.hide()
     center?.hide()
+    timerCard = true
     noticeCard().show(Notice(tr("Minuterie terminée !"), t.title, "⏰", 0, 0xFFFF9F0A.toInt(), null, false),
         0) { app.stopTimerAlarm() }
 }
 
 internal fun MainActivity.noticeCard(): NotificationCard = notice ?: NotificationCard(this).also {
     root.addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-    it.onClosed = { lastTouch = SystemClock.uptimeMillis(); app.stopTimerAlarm() }
+    it.onClosed = {
+        lastTouch = SystemClock.uptimeMillis()
+        // Une notification qui se refermait d'elle-même faisait taire la minuterie que personne n'avait encore entendue.
+        if (timerCard) { timerCard = false; app.stopTimerAlarm() }
+        // Arrivée pendant la sonnerie : c'est son tour (sauf si un autre écran est devant : elle attend le retour).
+        handler.post { if (!isDestroyed && app.ringingTimer == null && app.onNotice != null) app.pendingNotice?.let { id -> app.pendingNotice = null; app.notices.find(id)?.let { n -> showNotice(n) } } }
+    }
     notice = it
+}
+
+/** Une minuterie sonne : sa carte garde la place. La notification est déjà dans la clochette ; elle s'affichera quand on l'aura arrêtée. */
+private fun MainActivity.waitForTimer(s: StoredNotice): Boolean {
+    if (app.ringingTimer == null) { timerCard = false; return false }
+    app.pendingNotice = s.id
+    return true
 }
 
 /**
@@ -102,6 +116,7 @@ internal fun MainActivity.noticeCard(): NotificationCard = notice ?: Notificatio
 internal fun MainActivity.showNotice(s: StoredNotice) {
     if (dimmed) undim()
     lastTouch = SystemClock.uptimeMillis()
+    if (waitForTimer(s)) return
     val max = cfg.noticeSeconds
     val d = s.notice.duration
     noticeCard().show(s.notice, if (d in 1 until max) d else max) { app.notices.markRead(s.id) }
@@ -110,6 +125,7 @@ internal fun MainActivity.showNotice(s: StoredNotice) {
 /** Ouverte depuis le centre de notifications : elle devient lue tout de suite. */
 internal fun MainActivity.openNotice(s: StoredNotice) {
     lastTouch = SystemClock.uptimeMillis()
+    if (waitForTimer(s)) return
     // Afficher d'abord : marquer comme lue supprime la capture enregistrée de l'alerte caméra.
     noticeCard().show(s.notice.copyNoSound(), cfg.noticeSeconds)
     app.notices.markRead(s.id)
@@ -118,6 +134,7 @@ internal fun MainActivity.openNotice(s: StoredNotice) {
 /** Relue depuis l'historique : elle s'affiche à nouveau, sans son, et reste dans l'historique. */
 internal fun MainActivity.reopenNotice(s: StoredNotice) {
     lastTouch = SystemClock.uptimeMillis()
+    if (waitForTimer(s)) return
     noticeCard().show(s.notice.copyNoSound(), cfg.noticeSeconds)
 }
 

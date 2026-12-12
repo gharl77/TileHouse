@@ -13,8 +13,27 @@ class StoredNotice(val id: Long, val time: Long, val raw: String) {
  * Centre de notifications : les notifications NON LUES (au plus [MAX]) et l'historique des [HISTORY] dernières lues.
  * Conservées dans les préférences, donc après un redémarrage ou une mise à jour.
  */
-class NoticeStore(ctx: Context) {
-    companion object { const val MAX = 50; const val HISTORY = 20 }
+class NoticeStore(private val ctx: Context) {
+    companion object {
+        const val MAX = 50; const val HISTORY = 20
+        /** Taille d'une notification, en caractères. Elles sont toutes réécrites à chaque changement : quelques-unes de 1 Mo fermaient l'app. */
+        const val MAX_RAW = 16_384
+
+        /** Notifications enregistrées ([json]), sans les trop grosses : une tablette qui en avait reçu se remet d'aplomb toute seule. */
+        internal fun stored(json: String?): List<StoredNotice> = try {
+            val a = JSONArray(json ?: "[]")
+            (0 until a.length()).mapNotNull { a.optJSONObject(it) }.filter { it.optString("raw").length <= MAX_RAW }
+                .map { StoredNotice(it.optLong("id"), it.optLong("time"), it.optString("raw")) }
+        } catch (_: Throwable) { emptyList() } // mémoire insuffisante comprise
+
+        /** [path] est-il une capture rangée directement dans [dir] ? (« .. » et les liens sont résolus.) */
+        fun isCapture(path: String, dir: java.io.File): Boolean = java.io.File(path).canonicalFile.parentFile == dir.canonicalFile
+
+        /** Notification venue de l'extérieur (MQTT, page web), sans le fichier d'image que seule l'app peut joindre. */
+        fun outside(raw: String): String = try {
+            org.json.JSONObject(raw).let { if (it.has("imageFile")) { it.remove("imageFile"); it.toString() } else raw }
+        } catch (_: Throwable) { raw } // texte aux milliers de crochets imbriqués compris
+    }
 
     private val prefs = ctx.getSharedPreferences("notices", Context.MODE_PRIVATE)
     private val realItems = ArrayList<StoredNotice>()
@@ -47,14 +66,8 @@ class NoticeStore(ctx: Context) {
     val realCount get() = realItems.size
 
     init {
-        try {
-            val a = JSONArray(prefs.getString("unread", "[]"))
-            for (i in 0 until a.length()) a.optJSONObject(i)?.let { realItems.add(StoredNotice(it.optLong("id"), it.optLong("time"), it.optString("raw"))) }
-        } catch (_: Exception) {}
-        try {
-            val a = JSONArray(prefs.getString("read", "[]"))
-            for (i in 0 until a.length()) a.optJSONObject(i)?.let { realRead.add(StoredNotice(it.optLong("id"), it.optLong("time"), it.optString("raw"))) }
-        } catch (_: Exception) {}
+        realItems.addAll(stored(prefs.getString("unread", null)))
+        realRead.addAll(stored(prefs.getString("read", null)))
     }
 
     /** Historique des notifications lues, les plus récentes d'abord. */
@@ -97,7 +110,10 @@ class NoticeStore(ctx: Context) {
 
     fun clearHistory() { if (read.isNotEmpty()) { for (n in read) deleteImage(n); read.clear(); changed() } }
 
-    private fun deleteImage(n: StoredNotice) { n.notice.imageFile?.let { try { java.io.File(it).delete() } catch (_: Exception) {} } }
+    /** Capture jointe à [n], ou null. Une notification reçue de l'extérieur pourrait nommer n'importe quel fichier (les réglages…) : on ne montre et n'efface que nos captures. */
+    fun capture(n: Notice): String? = n.imageFile?.takeIf { try { isCapture(it, java.io.File(ctx.filesDir, "notices")) } catch (_: Exception) { false } }
+
+    private fun deleteImage(n: StoredNotice) { capture(n.notice)?.let { try { java.io.File(it).delete() } catch (_: Exception) {} } }
     fun markRead(id: Long) = markRead(listOf(id))
     /** Efface les notifications portant cette étiquette (le problème est réglé) : de vraies, même pendant la démo. */
     fun clearTag(tag: String) {

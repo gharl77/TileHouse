@@ -18,9 +18,11 @@ object SecretBox {
     private const val ALIAS = "homepanel-secrets"
     private const val PREFIX = "enc:"
 
+    private fun existing(): SecretKey? =
+        (KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
+
     private fun key(): SecretKey {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        existing()?.let { return it }
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         gen.init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -44,15 +46,17 @@ object SecretBox {
         }
     }
 
-    fun decrypt(stored: String): String {
+    /** Valeur en clair, ou null si elle ne peut pas être lue : un code PIN illisible n'est pas un code PIN absent. */
+    fun decrypt(stored: String): String? {
         if (!isEncrypted(stored)) return stored // ancienne valeur en clair (migrée au démarrage)
         return try {
             val raw = Base64.decode(stored.removePrefix(PREFIX), Base64.NO_WRAP)
             val c = Cipher.getInstance("AES/GCM/NoPadding")
-            c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, raw, 0, 12))
+            // Jamais de nouvelle clé ici : elle remplacerait la vraie, absente peut-être un instant seulement, et tout serait perdu.
+            c.init(Cipher.DECRYPT_MODE, existing() ?: return null, GCMParameterSpec(128, raw, 0, 12))
             String(c.doFinal(raw, 12, raw.size - 12), Charsets.UTF_8)
         } catch (_: Exception) {
-            ""
+            null
         }
     }
 }

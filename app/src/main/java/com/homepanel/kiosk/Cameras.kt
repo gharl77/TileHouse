@@ -86,7 +86,8 @@ class Snapshots(private val app: App) {
     /** Image servie par Home Assistant (chemin relatif, jeton ajouté) : caméra, entité image, photo de profil. */
     fun fetch(path: String, targetWidth: Int, cb: (Bitmap?) -> Unit) {
         val cfg = app.config
-        if (!cfg.isConfigured) { cb(null); return }
+        // Le chemin d'une photo vient d'une entité : « @ailleurs/x » enverrait le jeton de Home Assistant à une autre machine.
+        if (!cfg.isConfigured || !path.startsWith("/")) { cb(null); return }
         val req = try {
             Request.Builder()
                 .url(cfg.url.trimEnd('/') + path + (if ('?' in path) "&" else "?") + "t=" + System.currentTimeMillis())
@@ -99,10 +100,8 @@ class Snapshots(private val app: App) {
                 main.post { cb(null) }
             }
             override fun onResponse(call: Call, response: Response) {
-                val bytes = response.use {
-                    if (!it.isSuccessful) android.util.Log.w("TileHouse", "image $path : HTTP ${it.code}")
-                    if (it.isSuccessful) it.body?.bytes() else null
-                }
+                if (!response.isSuccessful) android.util.Log.w("TileHouse", "image $path : HTTP ${response.code}")
+                val bytes = response.bytesOrNull()
                 val bmp = bytes?.let { decode(it, targetWidth) }
                 if (bmp != null) android.util.Log.i("TileHouse", "image $path : ${bmp.width}x${bmp.height} (${bytes.size / 1024} Ko)")
                 main.post { cb(bmp) }
@@ -113,6 +112,7 @@ class Snapshots(private val app: App) {
     /** GET REST authentifié, réponse texte (null en cas d'échec). */
     fun restGet(path: String, cb: (String?) -> Unit) {
         if (app.ha.demo) { val r = Demo.rest(path); main.post { cb(r) }; return }
+        if (!path.startsWith("/")) { cb(null); return }
         val cfg = app.config
         val req = try {
             Request.Builder().url(cfg.url.trimEnd('/') + path).header("Authorization", "Bearer ${cfg.token}").build()
@@ -120,7 +120,7 @@ class Snapshots(private val app: App) {
         http.newCall(req).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) { main.post { cb(null) } }
             override fun onResponse(call: Call, response: Response) {
-                val text = response.use { if (it.isSuccessful) it.body?.string() else null }
+                val text = response.textOrNull()
                 main.post { cb(text) }
             }
         })
@@ -137,7 +137,7 @@ class Snapshots(private val app: App) {
         http.newCall(req).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) { main.post { cb(null) } }
             override fun onResponse(call: Call, response: Response) {
-                val text = response.use { if (it.isSuccessful) it.body?.string() else null }
+                val text = response.textOrNull()
                 val state = try { text?.let { org.json.JSONObject(it).optString("state") } } catch (_: Exception) { null }
                 main.post { cb(state) }
             }
@@ -147,9 +147,8 @@ class Snapshots(private val app: App) {
     private fun decode(bytes: ByteArray, targetWidth: Int): Bitmap? {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
-        if (o.outWidth <= 0) return null
-        var sample = 1
-        while (o.outWidth / (sample * 2) >= targetWidth) sample *= 2
+        val sample = sampleSize(o.outWidth, o.outHeight, targetWidth)
+        if (sample == 0) return null
         val d = BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.RGB_565
@@ -483,18 +482,24 @@ object CameraResolver {
             val r = reg.optJSONObject("result")
             val platform = r?.str("platform") ?: ""
             val deviceId = r?.str("device_id") ?: ""
-            if (deviceId.isEmpty()) { done(cameraId, emptyList(), platform, cb); return@request }
+            if (deviceId.isEmpty()) { done(cameraId, emptyList(), platform, settled(reg), cb); return@request }
             ha.request(JSONObject().put("type", "search/related").put("item_type", "device").put("item_id", deviceId)) { rel ->
                 val arr = rel.optJSONObject("result")?.optJSONArray("entity")
                 val ids = if (arr == null) emptyList() else (0 until arr.length()).map { arr.getString(it) }
-                done(cameraId, ids, platform, cb)
+                done(cameraId, ids, platform, settled(rel), cb)
             }
         }
     }
 
-    private fun done(cameraId: String, related: List<String>, platform: String, cb: (CameraInfo) -> Unit) {
+    /**
+     * La réponse [r] de Home Assistant est-elle définitive ? Pas s'il n'est pas joignable, ou s'il démarre (« unknown_command ») :
+     * gardée, cette réponse vide rendait la sonnette et les détecteurs de personne muets jusqu'au redémarrage de l'app.
+     */
+    internal fun settled(r: JSONObject) = r.optBoolean("success", false) || r.optJSONObject("error")?.optString("code") in setOf("not_found", "unauthorized")
+
+    private fun done(cameraId: String, related: List<String>, platform: String, keep: Boolean, cb: (CameraInfo) -> Unit) {
         val info = build(cameraId, related, platform)
-        cache[cameraId] = info
+        if (keep) cache[cameraId] = info
         cb(info)
     }
 

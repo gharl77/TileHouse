@@ -42,6 +42,8 @@ class MainActivity : Activity(), HaClient.Listener {
     companion object {
         internal const val HOME = -1
         internal const val AUTO_HOME_MS = 3 * 60_000L
+        /** L'écran qu'on reconstruit (skin de nuit, réglage) dormait : le nouveau se rendort aussitôt, au lieu d'éclairer la pièce. */
+        private var asleep = false
     }
 
     internal val app get() = App.instance
@@ -86,6 +88,8 @@ class MainActivity : Activity(), HaClient.Listener {
 
     internal val handler = Handler(Looper.getMainLooper())
     internal var lastTouch = 0L
+    /** Fenêtres ouvertes par-dessus l'écran (tenues à jour par [SheetDialog]). */
+    internal val openSheets = LinkedHashSet<android.app.Dialog>()
     internal var dimmed = false
     internal var swallow = false
     internal var swiping = false
@@ -110,14 +114,14 @@ class MainActivity : Activity(), HaClient.Listener {
             }
             app.refreshImmichWallpaper()
             // Skin de nuit : on change de dessin à l'heure dite, mais pas sous le doigt ni pendant une fenêtre ouverte.
-            if (Skin.signatureOf(cfg) != Skin.signature && dialog?.isShowing != true && notice?.showing != true &&
+            if (Skin.signatureOf(cfg) != Skin.signature && !inUse() &&
                 SystemClock.uptimeMillis() - lastTouch > 15_000) { recreate(); return }
             // Icône « Ce matin » : apparaît / disparaît à l'heure choisie ; pastille de pointe (« en cours ») à jour.
             updateMorningButton()
-            if (roomIndex == HOME && peaks.isNotEmpty()) { updateHomeHeader(); if (Skin.gauges && cfg.weatherEntity.isNotEmpty()) weatherCard?.update(app.ha.states[cfg.weatherEntity]) }
+            if (roomIndex == HOME && peaks.isNotEmpty()) { headerSoon(); if (Skin.gauges && cfg.weatherEntity.isNotEmpty()) weatherCard?.update(app.ha.states[cfg.weatherEntity]) }
             // Une serrure muette passe de « vérification » à « sans réponse » sans qu'aucun état ne change : on relit les pastilles.
             if (app.ha.states.values.any { it.domain == "lock" && it.silent }) {
-                if (roomIndex == HOME) updateHomeHeader() else cfg.rooms.getOrNull(roomIndex)?.let { updateChips(it) }
+                if (roomIndex == HOME) headerSoon() else cfg.rooms.getOrNull(roomIndex)?.let { updateChips(it) }
             }
             expireNew()
             if (onoWatched == null) watchHouse()
@@ -348,9 +352,11 @@ class MainActivity : Activity(), HaClient.Listener {
 
     /** Appelé quand la configuration change (page web, paliers HA). */
     internal val onConfigChanged: () -> Unit = {
-        // Nouvelle skin : on reconstruit tout l'écran avec le nouveau dessin (le nouvel écran fera le reste).
-        if (Skin.signatureOf(cfg) != Skin.signature) recreate()
-        else {
+        // Nouvelle skin : on reconstruit tout l'écran avec le nouveau dessin (le nouvel écran fera le reste). Une fenêtre est
+        // ouverte : on attend, [tick] le fera dès que plus personne ne s'en sert.
+        val newSkin = Skin.signatureOf(cfg) != Skin.signature
+        if (newSkin && !inUse()) recreate()
+        else if (!newSkin) {
             homeDataAt = 0L // météo/calendriers peuvent avoir changé : on recharge
             if (!dimmed) applyBrightness() else { shownDimStyle = ""; updateDimScreen() }
             updateMotion()
@@ -360,9 +366,24 @@ class MainActivity : Activity(), HaClient.Listener {
         }
     }
 
+    /** On se sert de l'écran : une fenêtre, un panneau ou une carte est ouvert. Le reconstruire ferait perdre ce qu'on lit ou ce qu'on tape. */
+    private fun inUse() = dialog?.isShowing == true || safetyDialog != null || notice?.showing == true || cleanBox != null || openSheets.any { it.isShowing } ||
+        musicPanel?.showing == true || todoPanel?.showing == true || timerPanel?.showing == true || morningPanel?.showing == true || center?.showing == true
+
+    private fun hidePanels() { musicPanel?.hide(); todoPanel?.hide(); timerPanel?.hide(); morningPanel?.hide(); center?.hide() }
+
+    /** Ferme ce qu'on a laissé ouvert. L'alarme de sécurité et la carte d'une minuterie finie restent : elles attendent une réponse. */
+    private fun closeWindows() {
+        hidePanels()
+        dialog?.dismiss(); dialog = null
+        for (d in openSheets.toList()) d.dismiss()
+    }
+
     override fun onResume() {
         super.onResume()
-        if (Skin.signatureOf(cfg) != Skin.signature) { recreate(); return }
+        // On revient d'un autre écran (réglages, caméra) : quelqu'un est là, le nouvel écran n'a pas à se rendormir.
+        if (Skin.signatureOf(cfg) != Skin.signature) { dimmed = false; recreate(); return }
+        val sleepAgain = asleep; asleep = false
         hideSystemUi()
         setBackdrop()
         app.ha.setEntities(cfg.allEntityIds())
@@ -380,16 +401,19 @@ class MainActivity : Activity(), HaClient.Listener {
         app.onLaunchPreview = { id -> if (isFinishing) false else { onMotion(); maybeLaunch(id, preview = true); true } }
         if (onNotes !in FamilyNotes.listeners) FamilyNotes.listeners.add(onNotes)
         handler.post { syncSafety() }
-        // Minuterie finie pendant que cet écran était caché ou reconstruit : la carte (et son bouton d'arrêt) revient.
-        app.ringingTimer?.let { t -> handler.post { if (notice?.showing != true) showTimerDone(t) } }
+        // Minuterie finie pendant que cet écran était caché ou reconstruit : la carte (et son bouton d'arrêt) revient, même si une notification est affichée.
+        app.ringingTimer?.let { t -> handler.post { if (notice?.showing != true || !timerCard) showTimerDone(t) } }
         onTimers()
         onNoticesChanged()
         app.pendingNotice?.let { id -> app.pendingNotice = null; app.notices.find(id)?.let { n -> handler.post { showNotice(n) } } }
         app.ha.ensureConnected()
         lastTouch = SystemClock.uptimeMillis()
-        undim()
+        if (!sleepAgain) undim()
         rebuild()
         updateStatus(app.ha.status)
+        if (sleepAgain) dim()
+        // Home Assistant voit toujours le vrai état : l'interrupteur « Écran en veille » restait allumé après une reconstruction.
+        if (app.mqtt.screenOff != dimmed) app.mqtt.setScreenOff(dimmed)
         handler.removeCallbacks(tick)
         handler.post(tick)
         updateMotion()
@@ -414,6 +438,9 @@ class MainActivity : Activity(), HaClient.Listener {
 
     override fun onPause() {
         super.onPause()
+        // Écran reconstruit : ses fenêtres se ferment maintenant, tant qu'elles existent encore.
+        if (isChangingConfigurations) { asleep = dimmed; closeWindows() }
+        blinkCaution(false)
         motion?.stop(); motion = null
         try { unregisterReceiver(batteryReceiver) } catch (_: Exception) {}
         app.ha.removeListener(this)
@@ -433,11 +460,22 @@ class MainActivity : Activity(), HaClient.Listener {
         app.notices.listeners.remove(onNoticesChanged)
         // Sans ceci, chaque écran reconstruit (changement de skin) restait en mémoire et recevait encore les minuteries.
         KitchenTimers.listeners.remove(onTimers)
-        handler.removeCallbacks(headerUpdate)
+        handler.removeCallbacks(headerUpdate); headerPending = false
         handler.removeCallbacks(tick)
         handler.removeCallbacks(snapshotTick)
         dialog?.dismiss()
         dialog = null
+    }
+
+    /**
+     * Un écran reconstruit ne laisse rien derrière lui : ses boucles (photos de la veille, minuteries) le gardaient en mémoire
+     * pour toujours, et le compte à rebours d'une fenêtre déjà retirée par Android fermait l'application.
+     */
+    override fun onDestroy() {
+        super.onDestroy()
+        handler.removeCallbacksAndMessages(null)
+        hidePanels()
+        if (::dimView.isInitialized) { dimView.visibility = View.GONE; dimView.onShown(false) }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -469,7 +507,7 @@ class MainActivity : Activity(), HaClient.Listener {
     // ------------------------------------------------------------ navigation
 
     internal fun rebuild() {
-        houseCache = null
+        houseCache = null; homeCache = null
         updateTodoButton()
         updateMusicButton()
         updateHeaderPlaying()
@@ -539,8 +577,20 @@ class MainActivity : Activity(), HaClient.Listener {
     /** Pièce virtuelle regroupant toutes les entités, pour la vue d'ensemble. */
     /** Thème affiché lors du dernier dessin du fond (pour repérer le changement de date en mode automatique). */
     internal var shownTheme = ""
-    internal val headerUpdate = Runnable { if (roomIndex == HOME) updateHomeHeader() }
+    private var headerPending = false
+    internal val headerUpdate = Runnable { headerPending = false; if (roomIndex == HOME) updateHomeHeader() }
+
+    /**
+     * Plusieurs capteurs changent souvent en rafale : un seul recalcul de l'en-tête pour le lot, sans jamais repousser celui qui
+     * attend (des messages rapprochés l'empêchaient de partir). En veille, on ne le voit pas : toutes les 30 secondes suffisent.
+     */
+    internal fun headerSoon() {
+        if (headerPending) return
+        headerPending = true
+        handler.postDelayed(headerUpdate, if (dimmed) 30_000L else 120L)
+    }
     internal var houseCache: Room? = null
+    private var homeCache: Room? = null
 
     /** Toutes les entités de la maison, une seule fois chacune (recalculé quand la configuration change). */
     internal fun wholeHouse(): Room = houseCache ?: Room("__home", tr("Maison")).also { r ->
@@ -551,10 +601,13 @@ class MainActivity : Activity(), HaClient.Listener {
 
     /**
      * La maison pour les pastilles de l'accueil : sans les appareils décochés dans les réglages (« Vue d'ensemble »),
-     * ni ceux décochés d'office (porte du réfrigérateur…) tant qu'on ne les a pas recochés.
+     * ni ceux décochés d'office (porte du réfrigérateur…) tant qu'on ne les a pas recochés. La même tant que sa liste ne change
+     * pas : les pastilles se croyaient sinon toujours dans une autre pièce et se reconstruisaient à chaque message, sous le doigt.
      */
-    internal fun homeRoom(): Room = Room("__home", tr("Maison")).also { r ->
-        r.entities.addAll(Choices.counted(wholeHouse().entities, app.ha.states, cfg.summaryHidden.toSet(), cfg.summaryShown.toSet()))
+    internal fun homeRoom(): Room {
+        val list = Choices.counted(wholeHouse().entities, app.ha.states, cfg.summaryHidden.toSet(), cfg.summaryShown.toSet())
+        homeCache?.let { if (it.entities == list) return it }
+        return Room("__home", tr("Maison")).also { it.entities.addAll(list); homeCache = it }
     }
 
     /** Consommation d'aujourd'hui du premier capteur d'énergie, quand c'est un compteur cumulatif (pastille de l'accueil). */
@@ -686,9 +739,20 @@ class MainActivity : Activity(), HaClient.Listener {
         val (on, still) = Present.caution(reds, cautionAcked)
         cautionAcked = still
         if (on == (cautionView.visibility == View.VISIBLE)) return
-        cautionView.clearAnimation()
         cautionView.visibility = if (on) View.VISIBLE else View.GONE
-        if (on) cautionView.startAnimation(android.view.animation.AlphaAnimation(1f, 0.3f).apply { duration = 650; repeatMode = android.view.animation.Animation.REVERSE; repeatCount = android.view.animation.Animation.INFINITE })
+        blinkCaution(on)
+    }
+    /** Deux dessins par battement : une animation sans fin redessinait l'en-tête soixante fois par seconde, pendant des heures. */
+    private val cautionBlink = object : Runnable {
+        override fun run() {
+            cautionView.alpha = if (cautionView.alpha < 1f) 1f else 0.3f
+            handler.postDelayed(this, 650)
+        }
+    }
+    private fun blinkCaution(on: Boolean) {
+        handler.removeCallbacks(cautionBlink)
+        cautionView.alpha = 1f
+        if (on && !dimmed && cautionView.visibility == View.VISIBLE) handler.postDelayed(cautionBlink, 650)
     }
     internal val morningReady get() = ::morningButton.isInitialized
 
@@ -705,6 +769,8 @@ class MainActivity : Activity(), HaClient.Listener {
     /** Rafraîchit les snapshots de la pièce affichée toutes les 60 s (pas en veille). */
     internal val snapshotTick = object : Runnable {
         override fun run() {
+            // Chaque groupe de caméras de la page lance cette boucle : une seule doit tourner.
+            handler.removeCallbacks(this)
             if (!dimmed) refreshSnapshots()
             handler.postDelayed(this, 60_000)
         }
@@ -716,6 +782,14 @@ class MainActivity : Activity(), HaClient.Listener {
 
     /** Rafraîchit la fenêtre de détail d'une pastille ouverte (null si aucune). */
     internal var chipDetailRefresh: (() -> Unit)? = null
+    private var detailPending = false
+    private val detailUpdate = Runnable { detailPending = false; chipDetailRefresh?.invoke() }
+    /** La fenêtre suit les messages de Home Assistant par lots, sans repousser le rafraîchissement qui attend. */
+    private fun detailSoon() {
+        if (detailPending || chipDetailRefresh == null) return
+        detailPending = true
+        handler.postDelayed(detailUpdate, 200)
+    }
 
     internal var chipsRoom: Room? = null
 
@@ -724,7 +798,7 @@ class MainActivity : Activity(), HaClient.Listener {
     // ------------------------------------------------------------ mises à jour HA
 
     override fun onHaEntities(ids: Set<String>) {
-        chipDetailRefresh?.invoke()
+        detailSoon()
         // Une caméra qui perd le lien, une pile qui baisse, un nouvel événement : la vignette le dit tout de suite.
         for ((id, v) in cameraTiles.all()) if (id in ids || CameraResolver.cached(id)?.health?.any { it in ids } == true) v.invalidate()
         checkTrackers(ids)
@@ -732,10 +806,7 @@ class MainActivity : Activity(), HaClient.Listener {
         checkOnomatopoeia(ids)
         checkStory(ids)
         // Capteur de présence : quelqu'un approche, l'écran sort de veille (le premier état reçu ne compte pas).
-        for (id in cfg.wakeSensors) if (id in ids) {
-            val on = app.ha.states[id]?.state == "on"
-            if (wakeState.put(id, on) == false && on) onMotion()
-        }
+        for (id in cfg.wakeSensors) if (id in ids && MotionWake.arrived(id, app.ha.states[id]?.state, wakeState)) onMotion()
         // Lumières de la pièce : la luminosité de l'écran suit.
         if (cfg.ambientLights.any { it in ids }) { if (dimmed) applyDimBrightness() else applyBrightness() }
         // On note quand un lecteur joue, même si sa pièce n'est pas à l'écran : la carte « En lecture » sait ainsi
@@ -760,9 +831,7 @@ class MainActivity : Activity(), HaClient.Listener {
         if (roomIndex == HOME) {
             // Le cadran de puissance du tableau de bord suit aussi le capteur d'électricité.
             if (ids.contains(cfg.weatherEntity) || (Skin.gauges && cfg.weatherEntity.isNotEmpty() && cfg.energySensors.any { it in ids })) weatherCard?.update(app.ha.states[cfg.weatherEntity])
-            // Plusieurs capteurs changent souvent en rafale : un seul recalcul de l'en-tête pour le lot.
-            handler.removeCallbacks(headerUpdate)
-            handler.postDelayed(headerUpdate, 120)
+            headerSoon()
             // Favoris et caméras de l'accueil (navigation latérale).
             for (id in ids) for ((t, re) in tiles[id]) bindTile(t, re, HOME_SHELF)
             return
@@ -846,10 +915,10 @@ class MainActivity : Activity(), HaClient.Listener {
     internal fun updateClock() {
         val now = Date()
         val t = timeFmt.format(now)
-        clockView.text = t
-        dateView.text = dateFmt.format(now).replaceFirstChar { it.uppercase() }
+        clockView.putText(t)
+        dateView.putText(dateFmt.format(now).replaceFirstChar { it.uppercase() })
         if (dimmed) updateDimScreen()
-        if (roomIndex == HOME) { titleView.text = homeTitle(); updateCover() }
+        if (roomIndex == HOME) { titleView.putText(homeTitle()); updateCover() }
     }
 
     internal fun checkDim() {
@@ -857,11 +926,25 @@ class MainActivity : Activity(), HaClient.Listener {
         if (m <= 0 || dimmed || dialog?.isShowing == true || safetyDialog != null) return
         // Un aperçu demandé depuis la page web reste à l'écran jusqu'au bout.
         if (previewMoment.isNotEmpty() && SystemClock.uptimeMillis() < previewUntil) return
+        noteTyping()
         if (SystemClock.uptimeMillis() - lastTouch > m * 60_000L) dim()
+    }
+
+    /** Empreinte du texte en cours de saisie, à la dernière vérification (null : on n'écrit pas). */
+    private var typed: Int? = null
+    /** Le clavier d'Android ne passe pas par nos écrans : un mot qui s'allonge compte comme un toucher, sinon la veille fermait la note en cours. */
+    private fun noteTyping() {
+        val field = (openSheets.lastOrNull { it.isShowing }?.currentFocus ?: currentFocus) as? EditText
+        val now = field?.text?.toString()?.hashCode()
+        if (now != null && now != typed) lastTouch = SystemClock.uptimeMillis()
+        typed = now
     }
 
     internal fun dim() {
         dimmed = true
+        // Un panneau ou une fenêtre laissé ouvert restait dessiné par-dessus l'écran de veille toute la nuit.
+        closeWindows()
+        blinkCaution(false)
         dimView.visibility = View.VISIBLE
         dimView.bringToFront()
         stage.visibility = View.INVISIBLE
@@ -911,6 +994,10 @@ class MainActivity : Activity(), HaClient.Listener {
         dimView.visibility = View.GONE
         dimView.onShown(false)
         if (was) motion?.rebaseline()
+        blinkCaution(true)
+        // Ce qui a changé sans être dessiné pendant la veille : l'en-tête et les minuteries.
+        if (was && headerPending) { handler.removeCallbacks(headerUpdate); headerUpdate.run() }
+        if (was) onTimers()
         if (cameraTiles.isNotEmpty()) refreshSnapshots()
         // Quelqu'un est arrivé ou l'équipe a marqué pendant la veille : on le dit maintenant.
         if (was && story.isNotEmpty()) handler.postDelayed({ tellStory() }, 700)
@@ -919,6 +1006,8 @@ class MainActivity : Activity(), HaClient.Listener {
     // ------------------------------------------------------------ messages de HA
 
     internal var notice: NotificationCard? = null
+    /** La carte affichée est celle d'une minuterie finie : elle seule, en se fermant, arrête la sonnerie. */
+    internal var timerCard = false
     internal var center: NotificationCenter? = null
 
     // ------------------------------------------------------------ minuteries
@@ -927,14 +1016,28 @@ class MainActivity : Activity(), HaClient.Listener {
     internal lateinit var timerText: TextView
     internal var timerPanel: TimerPanel? = null
 
-    internal val onTimers: () -> Unit = {
+    /** Temps restant affiché dans l'en-tête : vide sans minuterie, null tant que le bouton n'a pas été dessiné. */
+    private var timersShown: String? = null
+
+    /** Rappelé chaque seconde tant qu'une minuterie tourne. En veille, rien de tout cela ne se voit : [undim] remet à jour. */
+    internal val onTimers: () -> Unit = { if (!dimmed) showTimers() }
+
+    private fun showTimers() {
         val next = KitchenTimers.list.minByOrNull { it.remaining() }
-        timerText.visibility = if (next == null) View.GONE else View.VISIBLE
-        timerText.text = next?.let { KitchenTimers.format(it.remaining()) + if (KitchenTimers.list.size > 1) "  +${KitchenTimers.list.size - 1}" else "" } ?: ""
-        timerButton.background = Skin.headerButton(this@MainActivity, next != null, "timers") ?: if (next == null) null else roundRect(0x33FFB300, dpf(18))
-        if (Skin.hasBanner) {
-            timerText.setTextColor(if (Skin.inkedHeaderIcons) 0xFF0B0D14.toInt() else Skin.headerTint(next != null, "timers"))
-            (timerButton.getChildAt(0) as? ImageView)?.let { tintHeaderIcon(it, next != null, "timers") }
+        val text = next?.let { KitchenTimers.format(it.remaining()) + if (KitchenTimers.list.size > 1) "  +${KitchenTimers.list.size - 1}" else "" } ?: ""
+        val before = timersShown
+        timersShown = text
+        if (text != before) {
+            timerText.visibility = if (next == null) View.GONE else View.VISIBLE
+            timerText.text = text
+        }
+        // Le fond et les teintes ne changent qu'avec la première minuterie et après la dernière.
+        if (before == null || before.isEmpty() != text.isEmpty()) {
+            timerButton.background = Skin.headerButton(this, next != null, "timers") ?: if (next == null) null else roundRect(0x33FFB300, dpf(18))
+            if (Skin.hasBanner) {
+                timerText.setTextColor(if (Skin.inkedHeaderIcons) 0xFF0B0D14.toInt() else Skin.headerTint(next != null, "timers"))
+                (timerButton.getChildAt(0) as? ImageView)?.let { tintHeaderIcon(it, next != null, "timers") }
+            }
         }
         if (roomIndex == HOME) updateHomePreviews()
     }
@@ -963,6 +1066,6 @@ class MainActivity : Activity(), HaClient.Listener {
                 else Toast.makeText(this, tr("Code incorrect"), Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton(tr("Annuler"), null)
-            .show()
+            .show().let { d -> openSheets.add(d); d.setOnDismissListener { openSheets.remove(d) } }
     }
 }

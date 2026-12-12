@@ -2,6 +2,49 @@
 
 TileHouse uses calendar versioning: `YEAR.MONTH.N`.
 
+## 2026.12.4
+
+A full review of the app: security, reliability, speed. More than a hundred problems fixed.
+
+**New**
+
+- **Comic book: a real price on the cover.** *Appearance → Cover price* takes a cost sensor from Home Assistant, for example the average electricity bill per day. Without a sensor, or if it does not respond, the cover stays free (*$0.00*).
+- **Opening a garage door or a gate asks for a confirmation**, like unlocking a lock and with the same setting (*Alerts & sounds → Locks and garage doors*), from its tile as well as from the window opened by a long press. Closing stays immediate. A notification button that unlocks, opens or disarms asks too, and names the door.
+
+- **Calendar reminders check the calendar before ringing.** If the event has moved, the reminder follows it; if it is no longer there, the reminder says so (*it may have been cancelled*) instead of announcing it as if nothing had changed.
+
+**Security**
+
+- **Settings page without a PIN**: a website opened at home can no longer pass itself off as the tablet to read or change its settings. Open the page with the tablet's IP address, or choose a PIN on the tablet. A notification sent from the network can no longer carry buttons, and a saved token no longer follows an address that goes from `https` to `http`.
+- **PIN**: 4 digits at least for a new one. After five wrong codes the wait doubles each time, up to an hour, and only for the device that gets it wrong. If Android's key store does not answer for a moment, the page stays closed instead of opening to everyone.
+- **Tokens stay home**: the page no longer gives the access token of a camera to a device on your network; the Home Assistant token and the Immich key no longer follow a malformed image address or a redirect to another server.
+- **A notification cannot touch the app's files** any more, and an oversized or malformed message, request or image no longer closes the app. The page accepts 24 connections at a time.
+
+**Alarms, doorbell and timers**
+
+- **Smoke, gas and leaks**: the red screen now lights up a tablet that was off, the doorbell or a camera no longer covers it, and the volume is raised when it is too low to be heard. A leak or gas alarm stays in red on the home screen until it is over, even after the siren is silenced. A gas detector is no longer announced as carbon monoxide.
+- **A device that does not respond is said so.** A renamed lock no longer passes for locked, a mute detector for *No smoke*, a mute presence sensor for someone who left; *All good* is no longer shown when an outside door does not answer. A jammed lock is named as such.
+- **Doorbell**: no more visitor from the day before when Home Assistant restarts, and the doorbell no longer stays mute when the tablet started first.
+- **Timers**: a notification no longer silences a timer that is ringing, and a timer rings even if Android's alarm sound is set to *None*.
+
+**Reliability**
+
+- **After Home Assistant restarts**, the calendar, forecast, peaks and collections keep their last answer instead of emptying for a quarter of an hour. One misspelled device no longer stops all the others from updating, and a connection that never answers is tried again.
+- **MQTT**: a command kept by the broker is no longer replayed at each reconnection, two tablets with the same name no longer disconnect each other without end, and a new address is followed at once.
+- **Demo mode** no longer writes over your real settings, and a damaged backup file is refused before anything is erased.
+- **In-app updates** work on Android 12 and later, and can be started again if nobody answered Android's question.
+- **Numbers and dates**: today's consumption is right with a meter that goes back to zero at midnight, small prices keep their cents, rain follows the unit of the weather source, a date sensor reads *Sat 3:30 PM*, and the collection day is right on clock-change weekends.
+
+**Lighter**
+
+- On the test tablet, the app goes from 11–17 % of a processor core to about **4 %**, awake or asleep. The header, the chips and the clock are only drawn again when they change, and a hidden browser tab no longer keeps the tablet busy.
+- Touches on chips, in lists and on previews no longer get lost while the house is talking. A panel left open closes with the screen saver, the screen no longer falls asleep while you type, and a change of skin waits until you are done.
+
+**Settings page**
+
+- Choices made quickly are all saved, what you are typing is no longer erased, and changes made on the tablet meanwhile are kept. If the tablet does not answer, the page says so and tries again.
+- Emptying a time no longer saves midnight, and everything that opens with a touch also opens with the keyboard.
+
 ## 2026.12.3
 
 - **The tablet rests again.** With the Comic book skin, the weather drawing never stopped moving and kept a whole processor core busy, even behind the screen saver. It now moves for a few seconds when the page appears, then rests. On the test tablet (a Galaxy Tab A from 2016), the app goes from about 100 % of a core to 10–17 %.

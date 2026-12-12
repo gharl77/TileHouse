@@ -96,6 +96,15 @@ object Launch {
         if (names.size <= MAX_ROWS) names
         else names.take(MAX_ROWS - 1) + ("+ " + (names.size - MAX_ROWS + 1) + " " + tr("autres"))
 
+    /**
+     * À la fin de l'attente, l'appareil [r], pas encore arrivé, est-il « en attente » ? Oui si la scène lui demande un état connu
+     * ([wanted]) ou s'il est injoignable ; sinon, ce qui n'a pas bougé était déjà comme la scène le veut.
+     */
+    fun waits(r: Row, wanted: Map<String, String>?) = wanted?.containsKey(r.id) == true || r.state == "unavailable" || r.state == "unknown"
+
+    /** Parmi les appareils que la ligne « + N autres » résume ([hidden]), combien sont encore attendus, hors ceux déjà arrivés ([done]) ? */
+    fun hiddenWaiting(hidden: List<Row>, done: Set<String>, wanted: Map<String, String>?) = hidden.count { it.id !in done && waits(it, wanted) }
+
     /** Mode démo (aucun vrai appareil) : moment où la ligne [index] s'allume, et durée totale pour [count] lignes. */
     fun litAt(index: Int) = LEAD_MS + index * STEP_MS
     fun total(count: Int) = LEAD_MS + maxOf(count, 2) * STEP_MS + HOLD_MS
@@ -114,7 +123,7 @@ internal fun MainActivity.maybeLaunch(id: String, tile: Boolean = false, preview
     for ((k, v) in app.ha.states) before[k] = Launch.print(v)
     val started = android.os.SystemClock.uptimeMillis()
 
-    val d = android.app.Dialog(this, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen)
+    val d = SheetDialog(this, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen)
     val root = FrameLayout(this).apply { setBackgroundColor((Skin.panel and 0x00FFFFFF) or 0xF2000000.toInt()); isClickable = true; setOnClickListener { d.dismiss() } }
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
     box.addView(label(15f, Skin.mute, true, tr(if (preview) "Aperçu" else "Lancement").uppercase(I18n.locale)).apply { letterSpacing = 0.18f; gravity = Gravity.CENTER })
@@ -185,8 +194,14 @@ internal fun MainActivity.maybeLaunch(id: String, tile: Boolean = false, preview
         var waiting = 0
         for (l in lines) if (!l.lit && l.entity != null) {
             val r = byId[l.entity]
-            if (r != null && wanted?.containsKey(r.id) != true && r.state != "unavailable" && r.state != "unknown") { l.mark.text = tr("déjà fait"); l.mark.setTextColor(Skin.fg(0xCC)); l.name.setTextColor(Skin.fg(0xCC)) }
+            if (r != null && !Launch.waits(r, wanted)) { l.mark.text = tr("déjà fait"); l.mark.setTextColor(Skin.fg(0xCC)); l.name.setTextColor(Skin.fg(0xCC)) }
             else { l.mark.text = tr("en attente"); l.mark.setTextColor(Skin.accent); waiting++ }
+        }
+        // « + N autres » compte aussi : sans quoi « Prêt » s'affichait alors qu'un appareil résumé (une serrure) n'avait pas répondu.
+        lines.firstOrNull { it.entity == null && !it.lit }?.let { more ->
+            val left = Launch.hiddenWaiting(last.drop(lines.size - 1), done, wanted)
+            if (left == 0) { more.mark.text = tr("déjà fait"); more.mark.setTextColor(Skin.fg(0xCC)); more.name.setTextColor(Skin.fg(0xCC)) }
+            else { more.mark.text = "$left " + tr("en attente"); more.mark.setTextColor(Skin.accent); waiting += left }
         }
         fill.animate().cancel(); fill.scaleX = 1f
         status.text = if (waiting == 0) tr("Prêt") else "$waiting " + tr("en attente"); status.setTextColor(Skin.accent)
@@ -270,7 +285,7 @@ internal fun MainActivity.maybeLaunch(id: String, tile: Boolean = false, preview
         app.ha.http.newCall(request).enqueue(object : okhttp3.Callback {
             override fun onFailure(call: okhttp3.Call, err: java.io.IOException) { runOnUiThread { if (wanted == null) wanted = emptyMap() } }
             override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
-                val found = response.use { r -> try { if (r.isSuccessful) Launch.wanted(org.json.JSONObject(r.body?.string().orEmpty())) else emptyMap() } catch (_: Exception) { emptyMap() } }
+                val found: Map<String, String> = try { Launch.wanted(response.textOrNull(2_000_000)?.let { org.json.JSONObject(it) }) } catch (_: Exception) { emptyMap() }
                 runOnUiThread { if (wanted == null) wanted = found }
             }
         })

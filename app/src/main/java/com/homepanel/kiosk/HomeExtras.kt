@@ -22,6 +22,53 @@ import java.util.Date
 object HomeExtras {
     private val hm get() = SimpleDateFormat("HH:mm", I18n.locale)
 
+    /**
+     * Jours de calendrier entre [from] et [t] : 0 le même jour, 1 le lendemain. Arrondi, parce qu'un jour de changement d'heure
+     * dure 23 ou 25 heures : divisées telles quelles, les ordures du lundi passaient pour celles du dimanche.
+     */
+    fun dayIndex(t: Long, from: Long): Int {
+        fun day(x: Long) = java.util.Calendar.getInstance().apply { timeInMillis = x; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
+        return Math.round((day(t) - day(from)) / 86_400_000.0).toInt()
+    }
+
+    /**
+     * Dernières bonnes réponses des calendriers. Quand Home Assistant redémarre, les siens tardent à répondre : l'agenda, les
+     * pointes et les collectes se vidaient pour un quart d'heure. On garde le texte reçu plutôt que ce qu'on en a tiré : relu
+     * le lendemain, « demain » devient bien « aujourd'hui ».
+     */
+    class LastAnswers {
+        private val good = HashMap<String, String>()
+        private val fails = HashMap<String, Int>()
+
+        private fun valid(text: String?) = text != null && text.trimStart().startsWith("[")
+
+        /** Ce qu'il faut lire pour [key] : la réponse [text], sinon la dernière bonne (null s'il n'y en a jamais eu). */
+        fun keep(key: String, text: String?): String? { if (text != null && valid(text)) good[key] = text; return good[key] }
+
+        /**
+         * Faut-il redemander [key] bientôt ? Oui si elle n'a pas répondu ([ok] faux), mais pas plus de [QUICK] fois de suite : un
+         * calendrier supprimé ne répondra plus jamais, et chaque relève redemande tout le reste.
+         */
+        fun retry(key: String, ok: Boolean): Boolean {
+            if (ok) { fails.remove(key); return false }
+            val n = (fails[key] ?: 0) + 1
+            fails[key] = n
+            return n <= QUICK
+        }
+        fun retry(key: String, text: String?): Boolean = retry(key, valid(text))
+
+        companion object { const val QUICK = 5 }
+    }
+
+    /** Prévisions quotidiennes gardées d'une relève précédente, sans les jours passés. [today] : « 2026-12-11 ». */
+    fun fromToday(daily: JSONArray?, today: String): JSONArray? = daily?.let { a ->
+        JSONArray().also { out -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { if (it.optString("datetime").take(10) >= today) out.put(it) } }
+    }
+
+    /** Quantité de pluie ou de neige, dans l'unité de la source (« 2,5 mm », « 0,04 in ») : un pouce vaut 25 mm, une seule décimale l'écrirait « 0 ». */
+    fun rainText(amount: Double, unit: String): String =
+        (if (unit == "in") String.format(I18n.locale, "%.2f", amount) else Present.num(amount)) + " " + unit.ifEmpty { "mm" }
+
     // ------------------------------------------------------------ pointes d'électricité
 
     /** Pointe (début, fin) en millisecondes. */
@@ -40,6 +87,13 @@ object HomeExtras {
             else -> return emptyList()
         })
     }
+
+    /**
+     * Pointes à annoncer maintenant : celles qui commencent dans moins de [lead] ms, la plus proche d'abord. [last] : début de la
+     * dernière annoncée, gardé sur la tablette (une heure plus lointaine que [lead] vient d'une horloge déréglée : on l'ignore).
+     */
+    fun duePeaks(peaks: List<Peak>, now: Long, lead: Long, last: Long): List<Peak> =
+        peaks.filter { it.start > now && it.start - now <= lead && (it.start > last || last > now + lead) }.sortedBy { it.start }
 
     // ------------------------------------------------------------ alertes météo
 

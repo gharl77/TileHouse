@@ -1,7 +1,5 @@
 package com.homepanel.kiosk
 
-import android.app.Activity
-import android.app.Dialog
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -20,7 +18,7 @@ import org.json.JSONObject
 private const val CURRENT_GREEN = 0xFF34C759.toInt()
 
 /** Fenêtre de contrôle détaillé (appui long) : luminosité, position, thermostat, média. */
-class ControlDialog(private val act: Activity, private val id: String, title: String) : Dialog(act), HaClient.Listener {
+class ControlDialog(private val act: MainActivity, private val id: String, private val title: String) : SheetDialog(act), HaClient.Listener {
     private val ha = App.instance.ha
     private val domain = Present.domain(id)
     private val statusView: TextView
@@ -43,8 +41,9 @@ class ControlDialog(private val act: Activity, private val id: String, title: St
     private var pendingTarget: Double? = null
     private val handler = Handler(Looper.getMainLooper())
     private val sendTarget = Runnable {
-        pendingTarget?.let { ha.callService("climate", "set_temperature", id, JSONObject().put("temperature", it)) }
+        val t = pendingTarget
         pendingTarget = null
+        if (t != null) order("climate", "set_temperature", id, JSONObject().put("temperature", t))
     }
 
     init {
@@ -87,6 +86,7 @@ class ControlDialog(private val act: Activity, private val id: String, title: St
         // Évite que la barre de navigation réapparaisse à l'ouverture.
         window?.setFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
         show()
+        if (!isShowing) return
         @Suppress("DEPRECATION")
         window?.decorView?.systemUiVisibility = act.window.decorView.systemUiVisibility
         window?.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
@@ -94,6 +94,25 @@ class ControlDialog(private val act: Activity, private val id: String, title: St
     }
 
     override fun onHaEntities(ids: Set<String>) { if (id in ids) refresh() }
+    override fun onHaStatus(status: HaClient.Status) = refresh()
+
+    /**
+     * Sans connexion, un ordre serait perdu sans que rien ne le dise, et le curseur resterait sur un réglage jamais parti : on le dit,
+     * et la fenêtre reprend le dernier état connu.
+     */
+    private fun order(domain: String, service: String, id: String, data: JSONObject? = null) {
+        if (act.haOffline()) refresh() else ha.callService(domain, service, id, data)
+    }
+
+    /**
+     * Déplace un store ou une porte jusqu'à [to]. Ouvrir une porte de garage ou un portail demande confirmation ici aussi (même réglage
+     * que le toucher sur la tuile) ; sans « oui », rien ne part et le dessin reprend la vraie position.
+     */
+    private fun move(service: String, to: Int, data: JSONObject? = null) {
+        if (act.haOffline()) { refresh(); return }
+        if (!act.cfg.confirmUnlock || !Present.opensGate(id, ha.states[id], to)) { order("cover", service, id, data); return }
+        act.confirmUnlock(title, R.drawable.ic_door, tr("Ouvrir ?"), tr("Ouvrir"), onNo = { refresh() }) { order("cover", service, id, data) }
+    }
 
     private fun row(): LinearLayout = LinearLayout(act).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -108,9 +127,9 @@ class ControlDialog(private val act: Activity, private val id: String, title: St
             s.onChange = { v -> statusView.text = sliderText(v) }
             s.onRelease = { v ->
                 when (domain) {
-                    "light" -> Present.setBrightness(ha, id, v)
-                    "fan" -> if (v <= 0) ha.callService("fan", "turn_off", id)
-                    else ha.callService("fan", "set_percentage", id, JSONObject().put("percentage", v))
+                    "light" -> if (act.haOffline()) refresh() else Present.setBrightness(ha, id, v)
+                    "fan" -> if (v <= 0) order("fan", "turn_off", id)
+                    else order("fan", "set_percentage", id, JSONObject().put("percentage", v))
                 }
             }
             box.addView(s)
@@ -118,7 +137,7 @@ class ControlDialog(private val act: Activity, private val id: String, title: St
         }
         val r = row()
         powerBtn = act.roundIcon(R.drawable.ic_power, if (withSlider) 64 else 120, Skin.soft, Skin.ink) {
-            ha.callService(domain, "toggle", id)
+            order(domain, "toggle", id)
         }
         r.addView(powerBtn)
         box.addView(r)
@@ -135,13 +154,13 @@ class ControlDialog(private val act: Activity, private val id: String, title: St
         val v = CoverView(act, curtain)
         v.draggable = Present.coverCan(e, 4) && e?.attrs?.has("current_position") == true
         v.onChange = { statusView.text = sliderText(it) }
-        v.onRelease = { ha.callService("cover", "set_cover_position", id, JSONObject().put("position", it)) }
+        v.onRelease = { move("set_cover_position", it, JSONObject().put("position", it)) }
         box.addView(v, LinearLayout.LayoutParams(act.dp(if (curtain) 360 else 300), act.dp(270)).apply { topMargin = act.dp(22) })
         cover = v
         val r = row()
-        r.addView(act.roundIcon(if (curtain) R.drawable.ic_curtain_open else R.drawable.ic_up, 64, Skin.soft, Skin.ink) { ha.callService("cover", "open_cover", id) })
-        if (Present.coverCan(e, 8)) r.addView(act.roundIcon(R.drawable.ic_stop, 64, Skin.soft, Skin.ink) { ha.callService("cover", "stop_cover", id) })
-        r.addView(act.roundIcon(if (curtain) R.drawable.ic_curtain_close else R.drawable.ic_down, 64, Skin.soft, Skin.ink) { ha.callService("cover", "close_cover", id) })
+        r.addView(act.roundIcon(if (curtain) R.drawable.ic_curtain_open else R.drawable.ic_up, 64, Skin.soft, Skin.ink) { move("open_cover", 100) })
+        if (Present.coverCan(e, 8)) r.addView(act.roundIcon(R.drawable.ic_stop, 64, Skin.soft, Skin.ink) { order("cover", "stop_cover", id) })
+        r.addView(act.roundIcon(if (curtain) R.drawable.ic_curtain_close else R.drawable.ic_down, 64, Skin.soft, Skin.ink) { order("cover", "close_cover", id) })
         box.addView(r)
     }
 
@@ -192,7 +211,7 @@ class ControlDialog(private val act: Activity, private val id: String, title: St
         for (i in 0 until modes.length()) {
             val m = modes.optString(i)
             val p = act.pill(Present.hvacName(m), false) {
-                ha.callService("climate", "set_hvac_mode", id, JSONObject().put("hvac_mode", m))
+                order("climate", "set_hvac_mode", id, JSONObject().put("hvac_mode", m))
             }
             modePills.add(m to p)
             mr.addView(p)
@@ -229,7 +248,7 @@ class ControlDialog(private val act: Activity, private val id: String, title: St
             val modes = e.attrs.optJSONArray("hvac_modes")?.let { m -> (0 until m.length()).map { m.optString(it) } }.orEmpty().filter { it != "off" }
             lastMode?.takeIf { it in modes } ?: modes.firstOrNull { it == "heat" } ?: modes.firstOrNull() ?: return
         }
-        ha.callService("climate", "set_hvac_mode", id, JSONObject().put("hvac_mode", mode))
+        order("climate", "set_hvac_mode", id, JSONObject().put("hvac_mode", mode))
     }
 
     private fun adjust(dir: Int) {
@@ -247,16 +266,16 @@ class ControlDialog(private val act: Activity, private val id: String, title: St
             val v = VerticalSlider(act)
             v.layoutParams = LinearLayout.LayoutParams(act.dp(110), act.dp(260)).apply { topMargin = act.dp(24) }
             v.onChange = { statusView.text = "Volume $it %" }
-            v.onRelease = { ha.callService("media_player", "volume_set", id, JSONObject().put("volume_level", it / 100.0)) }
+            v.onRelease = { order("media_player", "volume_set", id, JSONObject().put("volume_level", it / 100.0)) }
             box.addView(v)
             volume = v
         }
         val r = row()
-        r.addView(act.roundIcon(R.drawable.ic_prev, 64, Skin.soft, Skin.ink) { ha.callService("media_player", "media_previous_track", id) })
-        playBtn = act.roundIcon(R.drawable.ic_play, 80, Skin.primary, Skin.onPrimary) { ha.callService("media_player", "media_play_pause", id) }
+        r.addView(act.roundIcon(R.drawable.ic_prev, 64, Skin.soft, Skin.ink) { order("media_player", "media_previous_track", id) })
+        playBtn = act.roundIcon(R.drawable.ic_play, 80, Skin.primary, Skin.onPrimary) { order("media_player", "media_play_pause", id) }
         r.addView(playBtn)
-        r.addView(act.roundIcon(R.drawable.ic_next, 64, Skin.soft, Skin.ink) { ha.callService("media_player", "media_next_track", id) })
-        r.addView(act.roundIcon(R.drawable.ic_power, 64, Skin.soft, Skin.ink) { ha.callService("media_player", "toggle", id) })
+        r.addView(act.roundIcon(R.drawable.ic_next, 64, Skin.soft, Skin.ink) { order("media_player", "media_next_track", id) })
+        r.addView(act.roundIcon(R.drawable.ic_power, 64, Skin.soft, Skin.ink) { order("media_player", "toggle", id) })
         box.addView(r)
     }
 
@@ -270,7 +289,7 @@ class ControlDialog(private val act: Activity, private val id: String, title: St
             val b = act.roundIcon(icon, 76, Skin.soft, Skin.ink) {
                 val e = ha.states[id]
                 // « Démarrer » reprend le nettoyage s'il est en pause.
-                ha.callService("vacuum", if (service == "start" && e?.state == "paused") "start" else service, id)
+                order("vacuum", if (service == "start" && e?.state == "paused") "start" else service, id)
             }
             col.addView(b)
             val t = act.label(15f, Skin.fg(0xCC), text = label).apply { gravity = Gravity.CENTER; setPadding(0, act.dp(8), 0, 0) }
@@ -312,9 +331,9 @@ class ControlDialog(private val act: Activity, private val id: String, title: St
             setPadding(act.dp(26), act.dp(13), act.dp(26), act.dp(13))
             isClickable = true
             setOnClickListener {
-                if (chosen.isEmpty()) return@setOnClickListener
+                if (chosen.isEmpty() || act.haOffline()) return@setOnClickListener
                 // Service de l'intégration Dreame ; l'ordre des pièces est celui des touchers.
-                ha.callService("dreame_vacuum", "vacuum_clean_segment", this@ControlDialog.id, org.json.JSONObject().put("segments", org.json.JSONArray(chosen.toList())))
+                order("dreame_vacuum", "vacuum_clean_segment", this@ControlDialog.id, org.json.JSONObject().put("segments", org.json.JSONArray(chosen.toList())))
                 performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                 chosen.clear()
                 for (i in 0 until flow.childCount) (flow.getChildAt(i) as? TextView)?.let { stylePill(it, false) }
@@ -356,7 +375,7 @@ class ControlDialog(private val act: Activity, private val id: String, title: St
 
     private fun refresh() {
         val e = ha.states[id]
-        statusView.text = Present.status(e)
+        statusView.text = if (ha.reachable) Present.status(e) else tr("Home Assistant ne répond pas")
         slider?.let { s ->
             if (!s.dragging) {
                 s.value = when (domain) {

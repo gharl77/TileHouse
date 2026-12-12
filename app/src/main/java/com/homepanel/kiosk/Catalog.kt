@@ -103,6 +103,9 @@ object CatalogLoader {
                 // Capteurs d'électricité (puissance, énergie) pour la fenêtre Énergie
                 if (dom == "sensor" && o.optJSONObject("attributes")?.str("device_class").let { it == "power" || it == "energy" })
                     extras.getOrPut("energy") { ArrayList() }.add(id to fname)
+                // Capteurs de coût, pour le prix de la couverture (skin Bande dessinée)
+                if (dom == "sensor" && o.optJSONObject("attributes").let { it?.str("device_class") == "monetary" || Cover.currency(it?.str("unit_of_measurement") ?: "") != null })
+                    extras.getOrPut("money") { ArrayList() }.add(id to fname)
                 // Capteurs TeamTracker (une équipe suivie) : reconnus à leur état
                 if (dom == "sensor" && o.optString("state") in Scores.STATES)
                     extras.getOrPut("sports") { ArrayList() }.add(id to fname)

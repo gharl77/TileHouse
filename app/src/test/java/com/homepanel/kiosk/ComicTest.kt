@@ -41,8 +41,8 @@ class ComicTest {
     }
 
     @Test fun weatherInFahrenheit() {
-        assertEquals(-20.0, Comic.celsius(st("weather.maison", "sunny", "temperature" to -4.0, "temperature_unit" to "°F"))!!, 0.01)
-        assertEquals(12.0, Comic.celsius(st("weather.maison", "sunny", "temperature" to 12.0))!!, 0.01)
+        assertEquals(-20.0, Comic.celsius(st("weather.erables", "sunny", "temperature" to -4.0, "temperature_unit" to "°F"))!!, 0.01)
+        assertEquals(12.0, Comic.celsius(st("weather.erables", "sunny", "temperature" to 12.0))!!, 0.01)
         assertNull(Comic.celsius(null))
     }
 
@@ -121,5 +121,14 @@ class ComicTest {
         val a = Comic.Arrivals()
         assertFalse(a.arrived("person.lea", false, 1_000_000L - 10 * 60_000L))
         assertTrue(a.arrived("person.lea", true, 1_000_000L))
+    }
+
+    @Test fun coverPriceIsACostOfTheHouse() {
+        fun cost(v: String, unit: String = "CAD") = st("sensor.cout", v, "unit_of_measurement" to unit)
+        assertEquals("sans capteur", "0,00 $", Cover.price(null)); assertEquals("muet", "0,00 $", Cover.price(cost("unavailable"))); assertEquals("0,00 $", Cover.price(cost("NaN")))
+        assertEquals("4,35 $", Cover.price(cost("4.35"))); assertEquals("12,50 €", Cover.price(cost("12.5", "EUR"))); assertEquals("3,00 €", Cover.price(cost("3", "€")))
+        assertEquals("$", Cover.currency("cad")); assertNull(Cover.currency("kWh")); assertNull("un tarif n'est pas un coût", Cover.currency("CAD/kWh"))
+        I18n.apply("en")
+        assertEquals("$0.00", Cover.price(null)); assertEquals("$4.35", Cover.price(cost("4.35"))); assertEquals("-$1.20", Cover.price(cost("-1.2"))); assertEquals("8.10 CHF", Cover.price(cost("8.1", "CHF")))
     }
 }

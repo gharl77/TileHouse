@@ -34,14 +34,27 @@ class MotionWake(private val ctx: Context, private val onMotion: () -> Unit) {
 
         fun hasFrontCamera(ctx: Context) = ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FRONT)
         fun hasPermission(ctx: Context) = ctx.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+        /**
+         * Un capteur de présence choisi pour le réveil vient-il de voir quelqu'un arriver ? [seen] : le dernier état connu de chacun.
+         * Un capteur qui répond de nouveau (redémarrage de Home Assistant, pile changée) n'annonce personne : on repart de zéro.
+         */
+        fun arrived(id: String, state: String?, seen: MutableMap<String, Boolean>): Boolean {
+            if (state == null || isSilent(state)) { seen.remove(id); return false }
+            val on = state == "on"
+            return seen.put(id, on) == false && on
+        }
     }
 
     private val main = Handler(Looper.getMainLooper())
     private var thread: HandlerThread? = null
     private var bg: Handler? = null
-    private var device: CameraDevice? = null
-    private var session: CameraCaptureSession? = null
-    private var reader: ImageReader? = null
+    // Lus et écrits par l'écran et par le fil de la caméra.
+    @Volatile private var device: CameraDevice? = null
+    @Volatile private var session: CameraCaptureSession? = null
+    @Volatile private var reader: ImageReader? = null
+    @Volatile private var stopped = true
+    private val retry = Runnable { if (!stopped) { close(); open() } }
     private var previous: IntArray? = null
     private var lastFrame = 0L
     /** Ignore les images jusqu'à cet instant (ex. juste après un changement de luminosité de l'écran). */
@@ -51,14 +64,26 @@ class MotionWake(private val ctx: Context, private val onMotion: () -> Unit) {
     /** Les prochaines images servent de nouvelle référence (l'éclairage de l'écran vient de changer). */
     fun rebaseline(ms: Long = 2500) { muteUntil = SystemClock.uptimeMillis() + ms; previous = null }
 
+    fun start() { stopped = false; open() }
+
+    fun stop() { stopped = true; main.removeCallbacks(retry); close() }
+
+    /** Caméra prise par une autre application ou en erreur : on réessaie plus tard, sinon le réveil par mouvement restait mort sans rien dire. */
+    private fun retryLater() {
+        if (stopped) return
+        main.removeCallbacks(retry)
+        main.postDelayed(retry, 30_000)
+    }
+
     @SuppressLint("MissingPermission")
-    fun start() {
+    private fun open() {
         if (device != null || !hasFrontCamera(ctx) || !hasPermission(ctx)) return
         val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         val id = try {
             cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT }
-        } catch (e: Exception) { null } ?: return
-        val chars = cm.getCameraCharacteristics(id)
+        } catch (e: Exception) { null }
+        val chars = try { id?.let { cm.getCameraCharacteristics(it) } } catch (e: Exception) { null }
+        if (id == null || chars == null) { retryLater(); return }
         val sizes = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)?.getOutputSizes(ImageFormat.YUV_420_888) ?: return
         // La plus petite taille d'au moins 160 px de large (moins de calcul et de mémoire).
         val size: Size = sizes.filter { it.width >= 160 }.minByOrNull { it.width * it.height } ?: sizes.minBy { it.width * it.height }
@@ -94,10 +119,17 @@ class MotionWake(private val ctx: Context, private val onMotion: () -> Unit) {
             } catch (_: Exception) {
             } finally { img.close() }
         }, h)
+        fun lost(cam: CameraDevice) {
+            cam.close()
+            if (device === cam) device = null
+            if (reader === r) retryLater()
+        }
         try {
             cm.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(cam: CameraDevice) {
-                    device = cam
+                    // Arrêtée pendant qu'elle s'ouvrait : personne d'autre ne la refermerait.
+                    if (reader === r) device = cam
+                    if (stopped || reader !== r) { cam.close(); return }
                     try {
                         val req = cam.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                             addTarget(r.surface)
@@ -107,23 +139,24 @@ class MotionWake(private val ctx: Context, private val onMotion: () -> Unit) {
                         cam.createCaptureSession(listOf(r.surface), object : CameraCaptureSession.StateCallback() {
                             override fun onConfigured(s: CameraCaptureSession) {
                                 session = s
-                                try { s.setRepeatingRequest(req.build(), null, h) } catch (e: Exception) { Log.w(TAG, "motion: $e") }
+                                try { s.setRepeatingRequest(req.build(), null, h) } catch (e: Exception) { Log.w(TAG, "motion: $e"); lost(cam) }
                             }
-                            override fun onConfigureFailed(s: CameraCaptureSession) { Log.w(TAG, "motion: session failed") }
+                            override fun onConfigureFailed(s: CameraCaptureSession) { Log.w(TAG, "motion: session failed"); lost(cam) }
                         }, h)
-                    } catch (e: Exception) { Log.w(TAG, "motion: $e") }
+                    } catch (e: Exception) { Log.w(TAG, "motion: $e"); lost(cam) }
                 }
-                override fun onDisconnected(cam: CameraDevice) { cam.close(); if (device === cam) device = null }
-                override fun onError(cam: CameraDevice, error: Int) { Log.w(TAG, "motion: camera error $error"); cam.close(); if (device === cam) device = null }
+                override fun onDisconnected(cam: CameraDevice) { lost(cam) }
+                override fun onError(cam: CameraDevice, error: Int) { Log.w(TAG, "motion: camera error $error"); lost(cam) }
             }, h)
             Log.i(TAG, "motion: front camera ${size.width}x${size.height}")
-        } catch (e: Exception) { Log.w(TAG, "motion: $e"); stop() }
+        } catch (e: Exception) { Log.w(TAG, "motion: $e"); close(); retryLater() }
     }
 
-    fun stop() {
+    private fun close() {
         try { session?.close() } catch (_: Exception) {}
         try { device?.close() } catch (_: Exception) {}
-        try { reader?.close() } catch (_: Exception) {}
+        // Fermé sur le fil qui lit les images : le fermer d'ici pouvait lui retirer celle qu'il est en train de lire.
+        reader?.let { r -> bg?.post { try { r.close() } catch (_: Exception) {} } }
         session = null; device = null; reader = null; previous = null
         thread?.quitSafely(); thread = null; bg = null
     }

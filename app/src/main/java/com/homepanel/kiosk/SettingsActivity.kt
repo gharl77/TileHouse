@@ -48,10 +48,10 @@ class SettingsActivity : Activity(), HaClient.Listener {
     private var pinAtOpen = ""
     private val onConfigChanged: () -> Unit = { refreshRooms(); updateWebText() }
 
-    private val dimChoices = listOf(0, 1, 2, 5, 10, 15, 30, 60)
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Réglages laissés ouverts : écran éteint, une alarme de fumée sonnerait sans dire où, ni montrer comment l'arrêter.
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         // --- En-tête fixe : retour, logo, nom de l'app
         val header = LinearLayout(this).apply {
@@ -219,6 +219,7 @@ class SettingsActivity : Activity(), HaClient.Listener {
             brightChoices.indexOfFirst { it >= cfg.brightness }.coerceAtLeast(0).let { if (cfg.brightness <= 0) 0 else it }) {
             cfg.brightness = brightChoices[it]; app.notifyConfigChanged()
         }))
+        val dimChoices = withCurrent(listOf(0, 1, 2, 5, 10, 15, 30, 60), cfg.dimMinutes)
         sleepCard.addRow(settingRow(R.drawable.ic_moon, Ui.GRAY, tr("Mise en veille"), tr("Assombrir après une période d'inactivité ; un toucher réveille l'écran"), choice(
             dimChoices.map { if (it == 0) tr("Jamais") else "$it min" }, dimChoices.indexOf(cfg.dimMinutes).coerceAtLeast(0)) {
             cfg.dimMinutes = dimChoices[it]; app.notifyConfigChanged()
@@ -272,14 +273,14 @@ class SettingsActivity : Activity(), HaClient.Listener {
             app.safety.test()
         })
 
-        alertsPage.addView(groupLabel(tr("Serrures")))
+        alertsPage.addView(groupLabel(tr("Serrures et portes de garage")))
         val locksCard = Card(this).also { alertsPage.addView(it) }
-        locksCard.addRow(settingRow(R.drawable.ic_lock_open, Ui.ORANGE, tr("Confirmer avant de déverrouiller"),
-            tr("Un second toucher est demandé pour déverrouiller une serrure ; verrouiller reste immédiat"), toggle(cfg.confirmUnlock) { cfg.confirmUnlock = it; app.notifyConfigChanged() }))
+        locksCard.addRow(settingRow(R.drawable.ic_lock_open, Ui.ORANGE, tr("Confirmer avant de déverrouiller ou d'ouvrir"),
+            tr("Un second toucher est demandé pour une serrure, une porte de garage ou un portail ; verrouiller et fermer restent immédiats"), toggle(cfg.confirmUnlock) { cfg.confirmUnlock = it; app.notifyConfigChanged() }))
 
         alertsPage.addView(groupLabel(tr("Alertes des caméras")))
         val camCard = Card(this).also { alertsPage.addView(it) }
-        val alertChoices = listOf(10, 20, 30, 60)
+        val alertChoices = withCurrent(listOf(10, 20, 30, 60), cfg.alertSeconds)
         camCard.addRow(settingRow(R.drawable.ic_monitor, Ui.RED, tr("Alerte personne détectée"),
             tr("Affiche le live de la caméra en plein écran quand elle détecte une personne"), toggle(cfg.personAlert) { cfg.personAlert = it; app.notifyConfigChanged(); updateDependentRows() }))
         val trigKeys = listOf("person", "motion")
@@ -289,7 +290,7 @@ class SettingsActivity : Activity(), HaClient.Listener {
         camCard.addRow(settingRow(R.drawable.ic_door, Ui.BLUE, tr("Alerte sonnette"),
             tr("Affiche le live de la sonnette quand quelqu'un sonne"), toggle(cfg.doorbellAlert) { cfg.doorbellAlert = it; app.notifyConfigChanged(); updateDependentRows() }))
         alertTimeRow = settingRow(R.drawable.ic_clock, Ui.ORANGE, tr("Durée de l'alerte"), tr("Touchez l'écran pendant l'alerte pour garder le live ouvert"), choice(
-            alertChoices.map { "$it s" }, alertChoices.indexOf(cfg.alertSeconds).coerceAtLeast(1)) { cfg.alertSeconds = alertChoices[it]; app.notifyConfigChanged() })
+            alertChoices.map { "$it s" }, alertChoices.indexOf(cfg.alertSeconds)) { cfg.alertSeconds = alertChoices[it]; app.notifyConfigChanged() })
         camCard.addRow(alertTimeRow)
         alertsPage.addView(groupLabel(tr("Santé de la maison")))
         val health = Card(this).also { alertsPage.addView(it) }
@@ -372,10 +373,10 @@ class SettingsActivity : Activity(), HaClient.Listener {
 
         kiosk.addView(groupLabel(tr("Sécurité")))
         val sec = Card(this).also { kiosk.addView(it) }
-        pinEdit = field(if (cfg.pin.isEmpty()) tr("Nouveau code (chiffres)") else tr("•••• code enregistré (laisser vide pour le garder)"), "", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+        pinEdit = field(if (cfg.pin.isEmpty()) tr("Nouveau code (4 à 12 chiffres)") else tr("•••• code enregistré (laisser vide pour le garder)"), "", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
         sec.addRow(labeledField(tr("Code PIN (protège ces réglages et la page web)"), pinEdit))
         sec.addRow(settingRow(R.drawable.ic_trash, Ui.RED, tr("Retirer le code PIN"), onClick = {
-            cfg.pin = ""; pinEdit.setText(""); pinEdit.hint = tr("Nouveau code (chiffres)")
+            cfg.pin = ""; pinEdit.setText(""); pinEdit.hint = tr("Nouveau code (4 à 12 chiffres)")
             toast(tr("Code PIN retiré.")); updateWebText()
         }))
         pinAtOpen = cfg.pin
@@ -624,9 +625,12 @@ class SettingsActivity : Activity(), HaClient.Listener {
         app.ha.removeListener(this)
         app.configListeners.remove(onConfigChanged)
         app.updater.listeners.remove(onUpdate)
-        // Un code saisi remplace l'ancien ; champ vide = inchangé (bouton « Retirer » pour l'enlever)
+        // Un code saisi remplace l'ancien en quittant les réglages ; champ vide = inchangé (bouton « Retirer » pour l'enlever).
+        // Seulement en les quittant : une alerte de caméra ouverte pendant la saisie enregistrait un code à moitié tapé.
         val p = pinEdit.text.toString().trim()
-        if (p.isNotEmpty()) { cfg.pin = p; pinEdit.setText(""); pinEdit.hint = tr("•••• code enregistré (laisser vide pour le garder)") }
+        if (!isFinishing || p.isEmpty()) return
+        if (p.length in 4..12) { cfg.pin = p; toast(tr("Nouveau code PIN enregistré.")) } else toast(tr("Code PIN inchangé : il faut de 4 à 12 chiffres."))
+        pinEdit.setText("")
     }
 
     override fun onDestroy() {
@@ -646,7 +650,8 @@ class SettingsActivity : Activity(), HaClient.Listener {
         val (txt, color) = if (ha.demo) tr("Mode démo : maison fictive, aucune connexion à Home Assistant.") to Ui.PINK else when (ha.status) {
             HaClient.Status.IDLE -> tr("Non configuré.") to Ui.GRAY
             HaClient.Status.CONNECTING -> tr("Connexion en cours…") to Ui.ORANGE
-            HaClient.Status.CONNECTED -> tr("Connecté à Home Assistant.") to Ui.OK
+            // Connecté, mais une entité mal écrite a été refusée : on la nomme.
+            HaClient.Status.CONNECTED -> (tr("Connecté à Home Assistant.") + (ha.lastError?.let { " $it." } ?: "")) to (if (ha.lastError == null) Ui.OK else Ui.ORANGE)
             HaClient.Status.AUTH_FAILED -> tr("Jeton refusé par Home Assistant.") to Ui.BAD
             HaClient.Status.DISCONNECTED -> tr("Impossible de joindre Home Assistant") + (ha.lastError?.let { " ($it)" } ?: "") + "." to Ui.BAD
         }
@@ -663,7 +668,7 @@ class SettingsActivity : Activity(), HaClient.Listener {
     }
 
     private fun saveConnection() {
-        var u = urlEdit.text.toString().trim().trimEnd('/')
+        var u = Guard.scheme(urlEdit.text.toString()).trimEnd('/')
         // Champ vide = on garde le jeton déjà enregistré
         val t = tokenEdit.text.toString().trim().ifEmpty { cfg.token }
         if (u.isEmpty() || t.isEmpty()) { toast(tr("Indiquez l'adresse et le jeton.")); return }
@@ -671,12 +676,15 @@ class SettingsActivity : Activity(), HaClient.Listener {
         tokenEdit.hint = tr("•••••••• jeton enregistré (laisser vide pour le garder)")
         if (!u.startsWith("http://") && !u.startsWith("https://")) u = "http://$u"
         urlEdit.setText(u)
+        val broker = cfg.mqttHost
         cfg.url = u
         cfg.token = t
         if (cfg.demo) { app.markDemo(false); recreate() }
         app.catalog = null
         app.ha.setEntities(cfg.allEntityIds())
         app.ha.configure(u, t)
+        // Sans adresse à lui, MQTT suit Home Assistant : resté sur l'ancienne machine, il laissait la tablette absente de Home Assistant.
+        if (cfg.mqttHost != broker) app.mqtt.restart()
         (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(urlEdit.windowToken, 0)
     }
 
@@ -695,8 +703,8 @@ class SettingsActivity : Activity(), HaClient.Listener {
             addView(TextView(context).apply { text = i.value; textSize = 15f; setTextColor(Ui.MUTE); gravity = Gravity.END; setTextIsSelectable(true) },
                 LinearLayout.LayoutParams(0, WRAP_CONTENT, 1.6f))
         })
-        (memAppRow.getChildAt(memAppRow.childCount - 1) as TextView).text = "${pss / 1024} Mo"
-        (memFreeRow.getChildAt(memFreeRow.childCount - 1) as TextView).text = "${mi.availMem / 1048576} Mo"
+        (memAppRow.getChildAt(memAppRow.childCount - 1) as TextView).text = "${pss / 1024} " + tr("Mo")
+        (memFreeRow.getChildAt(memFreeRow.childCount - 1) as TextView).text = "${mi.availMem / 1048576} " + tr("Mo")
     }
 
     // ------------------------------------------------------------ pièces

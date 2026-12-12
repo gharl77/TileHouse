@@ -2,6 +2,7 @@ package com.homepanel.kiosk
 
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
@@ -26,6 +27,38 @@ class MqttClient(private val listener: Listener) {
         fun onMqttMessage(topic: String, payload: String)
     }
 
+    companion object {
+        private const val RETRY_MS = 2000L
+        private const val MAX_PACKET = 1_000_000
+
+        /**
+         * Attente avant de se reconnecter, d'après la précédente et la durée de la connexion perdue. Elle ne redevient courte qu'après
+         * une connexion qui a tenu : deux tablettes au même identifiant (configuration copiée) se chassaient toutes les deux secondes.
+         */
+        internal fun nextDelay(before: Long, lasted: Long): Long = if (lasted >= 120_000L) RETRY_MS else min(before * 2, 60_000L)
+
+        /**
+         * Reste d'un paquet, une fois son type lu ; null s'il est trop gros. On le saute alors, sans couper la connexion : un message
+         * gardé par le broker serait revenu à chaque reconnexion, sans fin.
+         */
+        internal fun readBody(input: DataInputStream): ByteArray? {
+            var mult = 1
+            var len = 0
+            var b: Int
+            do {
+                b = input.readUnsignedByte()
+                len += (b and 0x7F) * mult
+                mult *= 128
+            } while (b and 0x80 != 0 && mult <= 128 * 128 * 128)
+            if (len <= MAX_PACKET) return ByteArray(len).also { input.readFully(it) }
+            while (len > 0) {
+                val n = input.skipBytes(len)
+                if (n > 0) len -= n else { input.readUnsignedByte(); len-- } // fin du flux : lève une exception
+            }
+            return null
+        }
+    }
+
     @Volatile var connected = false
         private set
     @Volatile var lastError: String? = null
@@ -33,10 +66,12 @@ class MqttClient(private val listener: Listener) {
 
     private val main = Handler(Looper.getMainLooper())
     private val writer = Executors.newSingleThreadExecutor { r -> Thread(r, "mqtt-write").apply { isDaemon = true } }
-    @Volatile private var socket: Socket? = null
-    @Volatile private var out: OutputStream? = null
+    /** Une connexion au broker : ce qu'on y écrit, ou ce qu'on en ferme, ne touche qu'elle. */
+    private class Link(val socket: Socket, val out: OutputStream)
+    @Volatile private var link: Link? = null
     @Volatile private var running = false
-    private var gen = 0
+    @Volatile private var gen = 0
+    private val lock = Any()
 
     private var host = ""
     private var port = 1883
@@ -50,16 +85,18 @@ class MqttClient(private val listener: Listener) {
         this.host = host; this.port = port; this.user = user; this.pass = pass
         this.clientId = clientId; this.willTopic = willTopic
         running = true
-        val myGen = ++gen
+        val myGen = synchronized(lock) { ++gen }
         Thread({ loop(myGen) }, "mqtt").apply { isDaemon = true; start() }
     }
 
     fun stop() {
         running = false
-        gen++
-        connected = false
-        try { socket?.close() } catch (_: IOException) {}
-        socket = null
+        synchronized(lock) {
+            gen++
+            connected = false
+            link?.let { close(it.socket) }
+            link = null
+        }
     }
 
     /** Publication QoS 0 (ignorée si déconnecté). */
@@ -82,36 +119,45 @@ class MqttClient(private val listener: Listener) {
 
     // ------------------------------------------------------------ interne
 
+    private fun close(s: Socket) { try { s.close() } catch (_: IOException) {} }
+
+    /**
+     * Fait [block] si la connexion [myGen] est encore la bonne. Adresse du broker corrigée : l'ancien fil, encore en train d'attendre
+     * la mauvaise adresse, coupait la nouvelle connexion en échouant, ou prenait sa place.
+     */
+    private inline fun ifCurrent(myGen: Int, block: () -> Unit): Boolean = synchronized(lock) { if (myGen == gen) { block(); true } else false }
+
     private fun loop(myGen: Int) {
-        var backoff = 2000L
+        var backoff = RETRY_MS
         while (running && myGen == gen) {
-            try {
-                session(myGen)
-                backoff = 2000L
+            var since = 0L // moment où le broker a accepté la connexion
+            val err: String = try {
+                session(myGen) { since = SystemClock.elapsedRealtime() }
+                ""
             } catch (e: java.io.EOFException) {
-                lastError = if (connected) tr("connexion coupée par le broker") else tr("le broker a refusé la connexion (identifiants ?)")
+                if (since > 0L) tr("connexion coupée par le broker") else tr("le broker a refusé la connexion (identifiants ?)")
             } catch (e: Exception) {
-                lastError = e.message ?: e.javaClass.simpleName
+                e.message ?: e.javaClass.simpleName
             }
-            val wasConnected = connected
-            connected = false
-            try { socket?.close() } catch (_: IOException) {}
-            if (myGen != gen) return
-            val err = lastError
-            main.post { listener.onMqttDisconnected(err) }
+            if (!ifCurrent(myGen) { connected = false; link = null; if (err.isNotEmpty()) lastError = err }) return
+            main.post { if (myGen == gen) listener.onMqttDisconnected(lastError) }
             if (!running) return
-            if (!wasConnected) backoff = min(backoff * 2, 60_000L)
+            backoff = nextDelay(backoff, if (since > 0L) SystemClock.elapsedRealtime() - since else 0L)
             try { Thread.sleep(backoff) } catch (_: InterruptedException) { return }
         }
     }
 
-    private fun session(myGen: Int) {
+    private fun session(myGen: Int, onAccepted: () -> Unit) {
         val s = Socket()
+        try { talk(s, myGen, onAccepted) } finally { close(s) }
+    }
+
+    private fun talk(s: Socket, myGen: Int, onAccepted: () -> Unit) {
         s.connect(InetSocketAddress(host, port), 10_000)
         s.soTimeout = 20_000
         s.tcpNoDelay = true
-        socket = s
-        out = BufferedOutputStream(s.getOutputStream())
+        val l = Link(s, BufferedOutputStream(s.getOutputStream()))
+        if (!ifCurrent(myGen) { link = l }) return
         val input = DataInputStream(BufferedInputStream(s.getInputStream()))
 
         // CONNECT
@@ -129,29 +175,33 @@ class MqttClient(private val listener: Listener) {
         writeString(body, "offline")
         if (user.isNotEmpty()) writeString(body, user)
         if (pass.isNotEmpty() && user.isNotEmpty()) writeString(body, pass)
-        writeNow(0x10, body.toByteArray())
+        writeNow(l, 0x10, body.toByteArray())
 
-        val (type, ack) = readPacket(input)
-        if (type and 0xF0 != 0x20 || ack.size < 2) throw IOException(tr("réponse inattendue du broker"))
+        val type = input.readUnsignedByte()
+        val ack = readBody(input)
+        if (type and 0xF0 != 0x20 || ack == null || ack.size < 2) throw IOException(tr("réponse inattendue du broker"))
         when (ack[1].toInt()) {
             0 -> {}
             4 -> throw IOException(tr("identifiant ou mot de passe refusé"))
             5 -> throw IOException(tr("accès non autorisé"))
             else -> throw IOException(tr("connexion refusée") + " (code ${ack[1]})")
         }
-        connected = true
-        lastError = null
+        if (!ifCurrent(myGen) { connected = true; lastError = null }) return
+        onAccepted()
         main.post { if (myGen == gen) listener.onMqttConnected() }
 
         var idle = 0
         while (running && myGen == gen) {
-            val (t, data) = try { readPacket(input) } catch (e: SocketTimeoutException) {
+            // Seul le silence entre deux messages est normal. Une coupure au milieu d'un message ferme la connexion : la suite
+            // serait lue de travers.
+            val t = try { input.readUnsignedByte() } catch (e: SocketTimeoutException) {
                 if (++idle >= 3) throw IOException(tr("le broker ne répond plus"))
                 send(0xC0, ByteArray(0)) // PINGREQ
                 continue
             }
             idle = 0
-            if (t and 0xF0 == 0x30) handlePublish(t, data, myGen)
+            val data = readBody(input)
+            if (data != null && t and 0xF0 == 0x30) handlePublish(t, data, myGen)
         }
     }
 
@@ -165,17 +215,21 @@ class MqttClient(private val listener: Listener) {
             pos += 2
             if (qos == 1) send(0x40, byteArrayOf(idHi, idLo)) // PUBACK
         }
+        // Commande gardée par le broker (« retain ») : il la redonne à chaque connexion. Le même message réapparaissait plein écran
+        // à chaque coupure du Wi-Fi. Une commande qui vient d'être envoyée n'a pas cette marque.
+        if (header and 1 != 0) return
         val payload = String(data, pos, data.size - pos, Charsets.UTF_8)
         main.post { if (myGen == gen) listener.onMqttMessage(topic, payload) }
     }
 
     private fun send(type: Int, body: ByteArray) {
-        writer.execute { try { writeNow(type, body) } catch (_: IOException) { try { socket?.close() } catch (_: IOException) {} } }
+        val l = link ?: return
+        writer.execute { try { writeNow(l, type, body) } catch (_: IOException) { close(l.socket) } }
     }
 
-    private fun writeNow(type: Int, body: ByteArray) {
-        val o = out ?: throw IOException(tr("non connecté"))
-        synchronized(this) {
+    private fun writeNow(l: Link, type: Int, body: ByteArray) {
+        val o = l.out
+        synchronized(l) {
             o.write(type)
             var len = body.size
             do {
@@ -187,22 +241,6 @@ class MqttClient(private val listener: Listener) {
             o.write(body)
             o.flush()
         }
-    }
-
-    private fun readPacket(input: DataInputStream): Pair<Int, ByteArray> {
-        val type = input.readUnsignedByte()
-        var mult = 1
-        var len = 0
-        var b: Int
-        do {
-            b = input.readUnsignedByte()
-            len += (b and 0x7F) * mult
-            mult *= 128
-        } while (b and 0x80 != 0 && mult <= 128 * 128 * 128)
-        if (len > 1_000_000) throw IOException("message trop gros")
-        val data = ByteArray(len)
-        input.readFully(data)
-        return type to data
     }
 
     private fun writeString(o: ByteArrayOutputStream, s: String) {

@@ -88,7 +88,8 @@ class NotificationCenter(private val act: MainActivity, private val store: Notic
         }
     }
     private var selecting = false
-    private val thumbs = ArrayList<android.graphics.Bitmap>()
+    /** Vignettes déjà lues, par notification : la liste est refaite à chaque case cochée, et les relire toutes figeait la tablette. */
+    private val thumbs = HashMap<Long, android.graphics.Bitmap>()
     private val selected = HashSet<Long>()
     private val onStore: () -> Unit = { if (showing) render() }
 
@@ -156,7 +157,7 @@ class NotificationCenter(private val act: MainActivity, private val store: Notic
         store.listeners.remove(onStore)
         animate().alpha(0f).setDuration(150).withEndAction {
             visibility = View.GONE; list.removeAllViews()
-            for (b in thumbs) b.recycle()
+            for (b in thumbs.values) b.recycle()
             thumbs.clear()
         }.start()
     }
@@ -181,8 +182,8 @@ class NotificationCenter(private val act: MainActivity, private val store: Notic
         markSel.background = act.box(if (selected.isEmpty()) 0x33FFB300 else Skin.accent, act.dpf(14))
 
         list.removeAllViews()
-        for (b in thumbs) b.recycle()
-        thumbs.clear()
+        val ids = items.map { it.id }.toSet()
+        for (id in thumbs.keys.filter { it !in ids }) thumbs.remove(id)?.recycle()
         if (items.isEmpty()) {
             // Tout est lu : le centre se ferme de lui-même un instant après (sauf si on consulte l'historique).
             if (!showHistory) postDelayed({ if (showing && !showHistory && store.count == 0) hide() }, 1200)
@@ -236,8 +237,8 @@ class NotificationCenter(private val act: MainActivity, private val store: Notic
         })
         r.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         // Alerte caméra : vignette de la capture prise au moment de la détection.
-        n.imageFile?.let { decodeFile(it, act.dp(150)) }?.let { bmp ->
-            thumbs.add(bmp)
+        (thumbs[s.id] ?: store.capture(n)?.let { decodeFile(it, act.dp(150)) })?.let { bmp ->
+            thumbs[s.id] = bmp
             r.addView(ImageView(act).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 background = roundRect(0xFF000000.toInt(), act.dpf(12))

@@ -49,7 +49,7 @@ internal fun MainActivity.showChipDetail(room: Room, chip: Present.Chip) {
     val home = room.id == "__home"
     val all = room.entities.filter { Present.chipKind(it.id, app.ha.states[it.id]) == chip.kind }
     if (all.isEmpty()) return
-    val d = android.app.Dialog(this)
+    val d = SheetDialog(this)
     d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
     val box = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -68,6 +68,13 @@ internal fun MainActivity.showChipDetail(room: Room, chip: Present.Chip) {
     // État normal inversé (« 2 stores fermés ») : la liste montre ce que la pastille signale, les appareils éteints ou fermés.
     val flipped = home && chip.kind in Present.NORMAL_KINDS && chip.kind in cfg.normalOn
     val list = if (!home || chip.kind == "smoke") all else all.filter { Present.listed(chip.kind, app.ha.states[it.id], flipped) }
+    fun stateText(e: EntityState?) = if (chip.kind == "lock" && (e == null || e.silent)) HomeCare.muteText(e) else Present.status(e)
+    /** Tout ce que montre la liste, en un texte. */
+    fun content() = list.joinToString("\n") { re ->
+        val e = app.ha.states[re.id]
+        listOf(Present.displayName(re, e, (roomOf[re.id] ?: room).name), stateText(e), Present.quickAction(re.id, e).orEmpty(),
+            Present.active(e).toString(), Present.accent(e).toString(), Present.icon(re.id, e).toString(), Present.bulkNeeded(re.id, e).toString()).joinToString("|")
+    }
     fun build() {
         rows.removeAllViews()
         if (list.isEmpty()) {
@@ -90,7 +97,7 @@ internal fun MainActivity.showChipDetail(room: Room, chip: Present.Chip) {
             }, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(14) })
             val name = Present.displayName(re, e, src.name) + if (home) "  ·  ${src.name}" else ""
             row.addView(label(16f, Skin.ink, text = name), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            row.addView(label(16f, Skin.fg(0xCC), text = if (e != null && e.silent && chip.kind == "lock") HomeCare.muteText(e) else Present.status(e)).apply { setPadding(dp(16), 0, 0, 0) })
+            row.addView(label(16f, Skin.fg(0xCC), text = stateText(e)).apply { setPadding(dp(16), 0, 0, 0) })
             val action = Present.quickAction(re.id, e)
             if (action != null) {
                 row.addView(label(15f, if (on) Skin.onPrimary else Skin.ink, true, action).apply {
@@ -101,10 +108,7 @@ internal fun MainActivity.showChipDetail(room: Room, chip: Present.Chip) {
                 row.setOnClickListener {
                     if (haOffline()) return@setOnClickListener
                     val now = app.ha.states[re.id]
-                    if (cfg.confirmUnlock && Present.wouldUnlock(re.id, now)) {
-                        confirmUnlock(Present.displayName(re, now, src.name)) { if (!haOffline()) Present.tap(app.ha, re.id, app.ha.states[re.id]) }
-                        return@setOnClickListener
-                    }
+                    if (confirmTap(re.id, now, Present.displayName(re, now, src.name))) return@setOnClickListener
                     if (Present.tap(app.ha, re.id, now)) row.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 }
             }
@@ -125,7 +129,15 @@ internal fun MainActivity.showChipDetail(room: Room, chip: Present.Chip) {
             if (n > 0) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         }
     }
-    val buildRows = { build(); bulk?.visibility = if (list.any { Present.bulkNeeded(it.id, app.ha.states[it.id]) }) View.VISIBLE else View.GONE }
+    var shown: String? = null
+    // Seulement si quelque chose a changé : reconstruite à chaque message de la maison, la liste avalait les touchers en cours.
+    fun buildRows() {
+        val now = content()
+        if (now == shown) return
+        shown = now
+        build()
+        bulk?.visibility = if (list.any { Present.bulkNeeded(it.id, app.ha.states[it.id]) }) View.VISIBLE else View.GONE
+    }
     buildRows()
     // Liste longue (vue d'ensemble) : hauteur limitée, défilante
     val listH = if (list.size > 8) resources.displayMetrics.heightPixels * 6 / 10 else WRAP_CONTENT
@@ -187,7 +199,7 @@ internal fun MainActivity.updateChips(room: Room?, only: Set<String>? = null, ac
 
 /** Toutes les pastilles de l'en-tête, quand elles ne tiennent pas sur la rangée (pastille « +N »). */
 internal fun MainActivity.showAllChips(chips: List<Present.Chip>, make: (Present.Chip, () -> Unit) -> View) {
-    val d = android.app.Dialog(this)
+    val d = SheetDialog(this)
     d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
     val box = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -217,7 +229,7 @@ internal fun MainActivity.showSheet(d: android.app.Dialog, box: View) {
 
 /** Fenêtre de lecture (texte long, défilant). */
 internal fun MainActivity.showReader(title: String, body: CharSequence, burst: String? = null, footer: ((android.app.Dialog) -> View)? = null) {
-    val d = android.app.Dialog(this)
+    val d = SheetDialog(this)
     d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
     val box = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -245,10 +257,12 @@ internal fun MainActivity.showReader(title: String, body: CharSequence, burst: S
  * avec la valeur actuelle, le minimum et le maximum. Ouverte en touchant la pastille.
  */
 internal fun MainActivity.showSensorHistory(room: Room, kind: String) {
-    val re = room.entities.firstOrNull { Present.chipKind(it.id, app.ha.states[it.id]) == kind && app.ha.states[it.id]?.state?.toDoubleOrNull() != null } ?: return
-    val e = app.ha.states[re.id] ?: return
+    // Le même capteur que la pastille : le premier venu pouvait être celui du congélateur, ou un capteur décoché.
+    val id = Present.chipSensor(kind, counted(room), app.ha.states) ?: return
+    val e = app.ha.states[id] ?: return
+    val value = e.state.toDoubleOrNull() ?: return
     val unit = e.attrs.str("unit_of_measurement").ifEmpty { if (kind == "hum") "%" else "°" }
-    val d = android.app.Dialog(this)
+    val d = SheetDialog(this)
     d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
     val box = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -256,14 +270,14 @@ internal fun MainActivity.showSensorHistory(room: Room, kind: String) {
         background = Skin.panelBg(this@showSensorHistory, dpf(22))
     }
     box.addView(label(15f, Skin.fg(0x99), text = room.name + "  ·  " + if (kind == "hum") tr("Humidité") else tr("Température")))
-    box.addView(label(44f, Skin.ink, text = Present.num(e.state.toDouble()) + " " + unit).apply { typeface = Skin.light; setPadding(0, dp(2), 0, dp(2)) })
+    box.addView(label(44f, Skin.ink, text = Present.num(value) + " " + unit).apply { typeface = Skin.light; setPadding(0, dp(2), 0, dp(2)) })
     val caption = label(14f, Skin.fg(0xB3), text = tr("Dernières 24 heures") + " …").apply { setPadding(0, 0, 0, dp(10)) }
     box.addView(caption)
     val chart = ChartView(this)
     box.addView(chart, LinearLayout.LayoutParams(MATCH_PARENT, dp(220)))
     val to = System.currentTimeMillis(); val from = to - 86_400_000L
     val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US)
-    app.snapshots.restGet("/api/history/period/${Uri.encode(iso.format(Date(from)))}?filter_entity_id=${re.id}&end_time=${Uri.encode(iso.format(Date(to)))}&minimal_response&no_attributes") { text ->
+    app.snapshots.restGet("/api/history/period/${Uri.encode(iso.format(Date(from)))}?filter_entity_id=$id&end_time=${Uri.encode(iso.format(Date(to)))}&minimal_response&no_attributes") { text ->
         val pts = Energy.series(text)
         if (pts.isEmpty()) { caption.text = tr("Dernières 24 heures") + " · " + tr("pas d'historique"); return@restGet }
         val (lo, hi) = Energy.range(pts)

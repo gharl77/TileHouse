@@ -202,7 +202,7 @@ internal fun MainActivity.updateFamilyNotes() {
 
 /** Une note en grand, avec le bouton pour l'effacer. */
 internal fun MainActivity.showFamilyNote(n: FamilyNotes.Note) {
-    val d = android.app.Dialog(this)
+    val d = SheetDialog(this)
     d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
     val box = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -232,9 +232,16 @@ internal fun MainActivity.showFamilyNote(n: FamilyNotes.Note) {
     d.window?.setLayout(minOf(resources.displayMetrics.widthPixels - dp(80), dp(640)), WindowManager.LayoutParams.WRAP_CONTENT)
 }
 
+/** Le clavier est une autre fenêtre : sans ceci, l'écran se mettait en veille pendant qu'on écrit. Chaque lettre compte comme un toucher. */
+internal fun EditText.keepAwake(act: MainActivity) = addTextChangedListener(object : android.text.TextWatcher {
+    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { act.onMotion() }
+    override fun afterTextChanged(s: android.text.Editable?) {}
+})
+
 /** Fenêtre « Nouveau message » : le texte au clavier, qui signe, et jusqu'à quand la note reste. Placée en haut, au-dessus du clavier. */
 internal fun MainActivity.composeFamilyNote() {
-    val d = android.app.Dialog(this)
+    val d = SheetDialog(this)
     d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
     val box = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -252,6 +259,7 @@ internal fun MainActivity.composeFamilyNote() {
         maxLines = 1
         background = roundRect(Skin.fg(0x14), dpf(14))
         setPadding(dp(16), dp(14), dp(16), dp(14))
+        keepAwake(this@composeFamilyNote)
     }
     box.addView(input, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 

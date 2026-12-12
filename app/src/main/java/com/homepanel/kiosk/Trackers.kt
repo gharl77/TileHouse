@@ -166,5 +166,5 @@ internal fun MainActivity.checkTrackers(ids: Set<String>) {
             .put("icon", t.icon.ifEmpty { "✅" }).put("color", "green").put("sound", true).put("tag", "suivi_" + t.entity).toString())
     }
     if (trackerViews.isNotEmpty()) updateTrackerCards(images = list.any { it.entity in ids })
-    if (roomIndex == MainActivity.HOME) { handler.removeCallbacks(headerUpdate); handler.postDelayed(headerUpdate, 120) }
+    if (roomIndex == MainActivity.HOME) headerSoon()
 }

@@ -154,6 +154,12 @@ fun Activity.toggle(checked: Boolean, onChange: (Boolean) -> Unit) = Switch(this
     setOnCheckedChangeListener { _, c -> onChange(c) }
 }
 
+/**
+ * Les [choices] d'une liste, plus la valeur enregistrée ([now]) si elle n'y est pas (réglée par Home Assistant ou par la page web) :
+ * la liste montrait sinon un autre choix, impossible à prendre puisqu'il semblait déjà pris.
+ */
+internal fun withCurrent(choices: List<Int>, now: Int): List<Int> = if (now in choices) choices else (choices + now).sorted()
+
 /** Liste déroulante compacte, alignée à droite d'une ligne. */
 fun Activity.choice(items: List<String>, selected: Int, onSelect: (Int) -> Unit) =
     spinner(items, selected, onSelect).apply {

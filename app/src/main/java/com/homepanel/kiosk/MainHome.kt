@@ -178,8 +178,20 @@ internal fun MainActivity.updateHomePreviews() {
     val timers = if (cfg.shows("timers") && cfg.previews("timers")) KitchenTimers.list.sortedBy { it.remaining() }.take(4) else emptyList()
     val game = if (cfg.previews("scores")) activeGames().firstOrNull() else null
     val key = lists.joinToString("|") { (id, items) -> id + ":" + items.size + ":" + items.take(5).joinToString(",") { it.summary } } + "#" +
-        timers.joinToString("|") { it.title + KitchenTimers.format(it.remaining()) + it.paused } + "#" + (game?.let { Scores.line(it) } ?: "")
-    if (key == homePreviewKey) return
+        timers.joinToString("|") { "${it.id}" + it.title + it.paused } + "#" + (game?.let { Scores.line(it) } ?: "")
+    fun timerText(t: KitchenTimer) = KitchenTimers.format(t.remaining()) + "  ·  " + t.title + if (t.paused) "  (" + tr("En pause") + ")" else ""
+    if (key == homePreviewKey) {
+        // Chaque seconde, seul le temps restant change : on réécrit sa ligne, sans refaire les cartes sous le doigt.
+        for (i in 0 until box.childCount) {
+            val card = box.getChildAt(i) as? LinearLayout ?: continue
+            for (k in 0 until card.childCount) {
+                val v = card.getChildAt(k) as? TextView ?: continue
+                val text = timerText(v.tag as? KitchenTimer ?: continue)
+                if (v.text.toString() != text) v.text = text
+            }
+        }
+        return
+    }
     homePreviewKey = key
     box.removeAllViews()
     fun card(title: String, icon: Int, open: () -> Unit, fill: (LinearLayout) -> Unit) {
@@ -204,7 +216,7 @@ internal fun MainActivity.updateHomePreviews() {
         if (items.size > 5) line(c, "+ ${items.size - 5}  " + tr("de plus"))
     }
     if (timers.isNotEmpty()) card(tr("Minuteries"), R.drawable.ic_timer, { openTimers() }) { c ->
-        for (t in timers) line(c, KitchenTimers.format(t.remaining()) + "  ·  " + t.title + if (t.paused) "  (" + tr("En pause") + ")" else "", strong = true)
+        for (t in timers) { line(c, timerText(t), strong = true); c.getChildAt(c.childCount - 1).tag = t }
     }
     if (game != null) card(tr("Pointage"), R.drawable.ic_trophy, { showScores() }) { c -> c.addView(scoreView(game, false)) }
     // Toujours trois colonnes : une carte seule ne s'étire pas sur toute la largeur.
@@ -226,6 +238,7 @@ internal fun MainActivity.addShortcuts(ids: List<String>, top: Int) {
 /** Lance un raccourci touché sur la tablette ([v] : le bouton touché), avec sa vérification et sa séquence de lancement. */
 internal fun MainActivity.runShortcut(id: String, v: View) {
     if (haOffline()) return
+    if (confirmTap(id, app.ha.states[id], app.ha.states[id]?.name ?: id)) return
     if (Present.tap(app.ha, id, app.ha.states[id])) {
         v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         v.animate().alpha(0.5f).setDuration(120).withEndAction { v.animate().alpha(1f).setDuration(300).start() }.start()
@@ -525,7 +538,7 @@ internal fun MainActivity.updateHeaderPlaying() {
 internal fun MainActivity.showPlayingPosters(players: List<EntityState>) {
     val dm = resources.displayMetrics
     val n = players.size.coerceAtMost(4)
-    val d = android.app.Dialog(this)
+    val d = SheetDialog(this)
     d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
     val box = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
@@ -579,15 +592,17 @@ internal fun MainActivity.showPlayingPosters(players: List<EntityState>) {
 }
 
 internal fun MainActivity.updateHomeHeader() {
-    titleView.text = homeTitle()
+    titleView.putText(homeTitle())
     // Couverture : les avatars disent qui est là, la salutation est dans la bulle.
     val p = if (Skin.cover) "" else HomeText.presence(cfg.persons, app.ha.states)
-    subtitleView.text = p
+    subtitleView.putText(p)
     subtitleView.visibility = if (p.isEmpty()) View.GONE else View.VISIBLE
     updateCover()
     // Vue d'ensemble : seulement ce qui est allumé, déverrouillé ou ouvert.
     val st = app.ha.states
-    updateChips(homeRoom(), only = setOf("light", "lock", "door", "window", "cover", "smoke"), activeOnly = true,
+    // Une source météo absente de Home Assistant n'envoie jamais de changement : sa carte dirait « Chargement… » pour toujours.
+    if (cfg.weatherEntity.isNotEmpty() && st[cfg.weatherEntity] == null) weatherCard?.update(null)
+    updateChips(homeRoom(), only = setOf("light", "lock", "door", "window", "cover", "smoke", "leak"), activeOnly = true,
         extra = (if (cfg.shows("energy")) Energy.chips(cfg.energySensors, st, energyToday) else emptyList()) + HomeExtras.peakChips(peaks) + HomeExtras.weatherChips(cfg.weatherAlerts, st) + collectChips + HomeExtras.customChips(cfg.customChips, st)
             + (if (cfg.shows("trackers")) Trackers.chips(Trackers.parse(cfg.trackers), st, System.currentTimeMillis()) else emptyList()) + healthChips())
 }
@@ -627,8 +642,9 @@ internal fun MainActivity.showWear() {
 /** Image du radar de précipitations (caméra radar de Home Assistant, ex. Environnement Canada), ouverte depuis la fenêtre météo. */
 internal fun MainActivity.showRadar() {
     fun open(cam: String) {
+        if (isFinishing || isDestroyed) return // l'écran a pu être reconstruit pendant la recherche de la caméra
         if (cam.isEmpty()) { Toast.makeText(this, tr("Aucune caméra radar dans Home Assistant. Activez celle de votre intégration météo."), Toast.LENGTH_LONG).show(); return }
-        val d = android.app.Dialog(this)
+        val d = SheetDialog(this)
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
@@ -679,6 +695,20 @@ internal fun MainActivity.showOffline() {
     showReader(tr("Appareils hors ligne"), android.text.Html.fromHtml(t + "<br><br><small>" + tr("Home Assistant ne les joint plus : pile vide, appareil débranché ou hors de portée.") + "</small>"))
 }
 
+/** Ce que les calendriers ont répondu en dernier, et la source de la dernière prévision reçue : gardés quand l'écran est reconstruit. */
+private val homeAnswers = HomeExtras.LastAnswers()
+private var lastForecast: Pair<String, JSONArray>? = null
+
+/** Une source de l'accueil n'a pas répondu ([soon]) : la prochaine relève vient dans une minute au lieu de quinze. */
+private fun MainActivity.reloadHomeSoon(soon: Boolean) { if (soon) homeDataAt = System.currentTimeMillis() - 14 * 60_000L }
+
+/** Ce qu'il faut lire pour le calendrier [cal] de l'usage [kind] : sa réponse [text], sinon la dernière bonne. */
+internal fun MainActivity.calendarAnswer(kind: String, cal: String, text: String?): String? {
+    val key = "${app.ha.demo}|${cfg.url}|$kind|$cal"
+    reloadHomeSoon(homeAnswers.retry(key, text))
+    return homeAnswers.keep(key, text)
+}
+
 /** Prévisions (weather.get_forecasts) et agenda (API calendrier), rafraîchis toutes les 15 min. */
 internal fun MainActivity.loadHomeData() {
     if (app.ha.status != HaClient.Status.CONNECTED) return
@@ -690,7 +720,11 @@ internal fun MainActivity.loadHomeData() {
             .put("service_data", JSONObject().put("type", "daily"))
             .put("return_response", true)
         app.ha.request(msg) { res ->
-            forecast = res.optJSONObject("result")?.optJSONObject("response")?.optJSONObject(we)?.optJSONArray("forecast")
+            val list = res.optJSONObject("result")?.optJSONObject("response")?.optJSONObject(we)?.optJSONArray("forecast")
+            reloadHomeSoon(homeAnswers.retry("forecast|$we", list != null))
+            if (list != null) lastForecast = we to list
+            // Pas de réponse : la dernière prévision de cette source, sans les jours passés, plutôt qu'une carte vide.
+            forecast = list ?: HomeExtras.fromToday(lastForecast?.takeIf { it.first == we }?.second, SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()))
             weatherCard?.updateForecast(forecast)
         }
     }
@@ -705,16 +739,21 @@ internal fun MainActivity.loadHomeData() {
     val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US)
     val startCal = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0) }
     val start = iso.format(startCal.time)
-    val end = iso.format(Date(startCal.timeInMillis + 5 * 86_400_000L))
+    val endT = startCal.timeInMillis + 5 * 86_400_000L
+    val end = iso.format(Date(endT))
     val collected = ArrayList<CalendarCard.Event>()
     var remaining = cals.size
+    var silent = 0
     cals.forEachIndexed { ci, cal ->
         app.snapshots.restGet("/api/calendars/$cal?start=${Uri.encode(start)}&end=${Uri.encode(end)}") { text ->
-            parseEvents(text, CALENDAR_COLORS[ci % CALENDAR_COLORS.size], collected)
+            if (text == null) silent++
+            parseEvents(calendarAnswer("agenda", cal, text), CALENDAR_COLORS[ci % CALENDAR_COLORS.size], collected)
             if (--remaining == 0) {
                 val now = System.currentTimeMillis()
-                // Garde les événements à venir (et ceux de la journée entière d'aujourd'hui)
-                events = collected.filter { it.allDay || it.start.time > now - 3_600_000L }.sortedBy { it.start }
+                // Un calendrier qui n'a pas répondu ferait passer ses événements pour déplacés.
+                if (silent == 0 && !app.ha.demo) Reminders.follow(this, collected, startCal.timeInMillis, endT)
+                // Garde les événements à venir (et ceux de la journée entière d'aujourd'hui, pas d'hier : la réponse relue peut dater de la veille)
+                events = collected.filter { if (it.allDay) it.end == null || it.end.time > startCal.timeInMillis else it.start.time > now - 3_600_000L }.sortedBy { it.start }
                 calendarCard?.setEvents(events)
                 updateNextEpisode()
                 // L'agenda « s'il reste un événement aujourd'hui » se montre ou se masque à l'arrivée des événements.
@@ -751,7 +790,7 @@ internal fun MainActivity.loadPeaks() {
     val day0 = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0) }
     val start = iso.format(day0.time); val end = iso.format(Date(day0.timeInMillis + 2 * 86_400_000L))
     app.snapshots.restGet("/api/calendars/$cal?start=${Uri.encode(start)}&end=${Uri.encode(end)}") { text ->
-        val arr = try { JSONArray(text ?: "[]") } catch (_: Exception) { JSONArray() }
+        val arr = try { JSONArray(calendarAnswer("peak", cal, text) ?: "[]") } catch (_: Exception) { JSONArray() }
         peaks = (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val s0 = o.optJSONObject("start")?.let { parseTime(it) } ?: return@mapNotNull null
@@ -767,7 +806,10 @@ internal fun MainActivity.checkPeakReminder() {
     val lead = cfg.peakReminder * 60_000L
     if (lead <= 0) return
     val now = System.currentTimeMillis()
-    for (p in peaks) if (p.start > now && p.start - now <= lead && reminded.add(p.start)) {
+    // L'heure de la dernière pointe annoncée reste sur la tablette : un écran reconstruit renvoyait le rappel déjà lu, avec son bruit.
+    val prefs = getSharedPreferences("reminders", android.content.Context.MODE_PRIVATE)
+    for (p in HomeExtras.duePeaks(peaks, now, lead, if (app.ha.demo) 0L else prefs.getLong("lastPeak", 0L))) if (reminded.add(p.start)) {
+        if (!app.ha.demo) prefs.edit().putLong("lastPeak", p.start).apply()
         val f = SimpleDateFormat("HH:mm", I18n.locale)
         app.receiveNotice(JSONObject().put("title", tr("Pointe d'électricité à") + " " + f.format(Date(p.start)))
             .put("message", tr("De") + " " + f.format(Date(p.start)) + " " + tr("à") + " " + f.format(Date(p.end)) + ". " +
@@ -804,12 +846,12 @@ internal fun MainActivity.loadCollections() {
     val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US)
     val day0 = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
     val start = iso.format(day0.time)
-    val end = iso.format(Date(day0.timeInMillis + 2 * 86_400_000L))
+    val end = iso.format((day0.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 2) }.time)
     // (type, jour 0 = aujourd'hui / 1 = demain)
     val found = HashMap<String, Int>()
     var left = cals.size
     for (cal in cals) app.snapshots.restGet("/api/calendars/$cal?start=${Uri.encode(start)}&end=${Uri.encode(end)}") { text ->
-        val arr = try { JSONArray(text ?: "[]") } catch (_: Exception) { JSONArray() }
+        val arr = try { JSONArray(calendarAnswer("collect", cal, text) ?: "[]") } catch (_: Exception) { JSONArray() }
         val now = System.currentTimeMillis()
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
@@ -818,7 +860,7 @@ internal fun MainActivity.loadCollections() {
             val startT = parseTime(st) ?: continue
             val endT = en?.let { parseTime(it) } ?: (startT + 3_600_000L)
             if (endT <= now) continue // collecte déjà passée aujourd'hui
-            val dayIdx = ((startT - day0.timeInMillis) / 86_400_000L).toInt().coerceAtLeast(0)
+            val dayIdx = HomeExtras.dayIndex(startT, day0.timeInMillis).coerceAtLeast(0)
             if (dayIdx > 1) continue
             // Le titre doit contenir le mot clé du type (vide = tous les événements du calendrier).
             val summary = norm(o.optString("summary"))
@@ -848,7 +890,7 @@ internal fun MainActivity.parseTime(o: JSONObject): Long? = try {
     else SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(o.getString("date"))?.time
 } catch (_: Exception) { null }
 
-internal fun MainActivity.parseEvents(text: String?, color: Int, out: MutableList<CalendarCard.Event>) {
+internal fun parseEvents(text: String?, color: Int, out: MutableList<CalendarCard.Event>) {
     val arr = try { JSONArray(text ?: return) } catch (_: Exception) { return }
     val dt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US)
     val d = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -864,7 +906,7 @@ internal fun MainActivity.parseEvents(text: String?, color: Int, out: MutableLis
             if (e == null) null else if (e.has("dateTime")) dt.parse(e.getString("dateTime").replace(Regex("\\.\\d+"), "")) else d.parse(e.getString("date"))
         } catch (_: Exception) { null }
         out.add(CalendarCard.Event(o.str("summary").ifEmpty { tr("(sans titre)") }, date, allDay, color,
-            end, o.str("location").trim(), o.str("description").trim()))
+            end, o.str("location").trim(), o.str("description").trim(), o.str("rrule").isNotEmpty() || o.str("recurrence_id").isNotEmpty()))
     }
 }
 
@@ -931,15 +973,47 @@ internal fun MainActivity.reminderRow(ev: CalendarCard.Event, d: android.app.Dia
 internal fun MainActivity.checkReminders() {
     val due = Reminders.takeDue(this, System.currentTimeMillis())
     if (due.isNotEmpty() && roomIndex == MainActivity.HOME) calendarCard?.setEvents(events) // la cloche de l'agenda s'efface
-    for (r in due) {
-        val f = SimpleDateFormat("HH:mm", I18n.locale)
-        val whenText = if (r.allDay) {
-            val sameDay = Calendar.getInstance().let { c -> val a = c.get(Calendar.DAY_OF_YEAR); c.timeInMillis = r.eventStart; a == c.get(Calendar.DAY_OF_YEAR) }
-            if (sameDay) tr("Aujourd'hui") else tr("Demain")
-        } else tr("Début à") + " " + f.format(Date(r.eventStart))
-        app.receiveNotice(JSONObject().put("title", r.title).put("message", whenText + " · " + tr("rappel de l'agenda"))
-            .put("icon", "🔔").put("color", "blue").put("sound", true).toString())
+    for (r in due) app.checkEvent(r) { c ->
+        if (!c.gone && c.reminder.key != r.key && c.reminder.at > System.currentTimeMillis() + 30_000L) {
+            // Déplacé plus tard depuis la dernière lecture de l'agenda : le rappel suit, et sonnera à son heure.
+            if (Reminders.find(app, c.reminder.key) == null) Reminders.set(app, c.reminder)
+            if (!isDestroyed && roomIndex == MainActivity.HOME) calendarCard?.setEvents(events)
+        } else app.announce(c)
     }
+}
+
+/**
+ * Demande aux calendriers si l'événement de [r] est toujours là, puis appelle [done] une seule fois, au plus tard après six secondes :
+ * un agenda lent ne retarde pas un rappel. Rien ici ne dépend de l'écran, qui peut être reconstruit pendant l'attente.
+ */
+private fun App.checkEvent(r: Reminders.Reminder, done: (Reminders.Check) -> Unit) {
+    val cals = config.calendars
+    // En démo, les calendriers sont fictifs : ils ne disent rien d'un vrai rendez-vous.
+    if (ha.demo || cals.isEmpty()) { done(Reminders.Check(r, false)); return }
+    var told = false
+    fun tell(c: Reminders.Check) { if (!told) { told = true; done(c) } }
+    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ tell(Reminders.Check(r, false)) }, 6_000)
+    val day = Calendar.getInstance().apply { timeInMillis = minOf(timeInMillis, r.eventStart); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
+    val from = day.timeInMillis
+    val to = day.apply { add(Calendar.DAY_OF_YEAR, 5) }.timeInMillis
+    val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US)
+    val answers = ArrayList<String?>()
+    for (cal in cals) snapshots.restGet("/api/calendars/$cal?start=${Uri.encode(iso.format(Date(from)))}&end=${Uri.encode(iso.format(Date(to)))}") { text ->
+        answers.add(text)
+        if (answers.size == cals.size) tell(Reminders.check(r, answers, from, to))
+    }
+}
+
+/** Annonce un rappel ; en orange, et en le disant, si son événement n'est plus à l'agenda. */
+private fun App.announce(c: Reminders.Check) {
+    val r = c.reminder
+    val whenText = if (r.allDay) {
+        val sameDay = Calendar.getInstance().let { d -> val a = d.get(Calendar.DAY_OF_YEAR); d.timeInMillis = r.eventStart; a == d.get(Calendar.DAY_OF_YEAR) }
+        if (sameDay) tr("Aujourd'hui") else tr("Demain")
+    } else tr("Début à") + " " + SimpleDateFormat("HH:mm", I18n.locale).format(Date(r.eventStart))
+    receiveNotice(JSONObject().put("title", r.title)
+        .put("message", if (c.gone) tr("Cet événement n'est plus à l'agenda : il a peut-être été annulé.") + " " + tr("Il était prévu :") + " " + whenText.replaceFirstChar { it.lowercase() } + "." else whenText + " · " + tr("rappel de l'agenda"))
+        .put("icon", "🔔").put("color", if (c.gone) "orange" else "blue").put("sound", true).toString())
 }
 
 /** Prévisions heure par heure (weather.get_forecasts, type « hourly »), ouvertes en touchant la carte météo. */
@@ -951,12 +1025,13 @@ internal fun MainActivity.showHourlyForecast() {
         .put("service_data", JSONObject().put("type", "hourly"))
         .put("return_response", true)
     app.ha.request(msg) { res ->
+        if (isFinishing || isDestroyed) return@request // l'écran a pu être reconstruit avant la réponse
         val list = res.optJSONObject("result")?.optJSONObject("response")?.optJSONObject(we)?.optJSONArray("forecast")
         if (list == null || list.length() == 0) {
             Toast.makeText(this, tr("Cette source météo ne fournit pas de prévisions heure par heure."), Toast.LENGTH_LONG).show()
             return@request
         }
-        val d = android.app.Dialog(this)
+        val d = SheetDialog(this)
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -990,6 +1065,7 @@ internal fun MainActivity.showHourlyForecast() {
         fun sunTime(k: String) = try { iso.parse(sun?.str(k).orEmpty().replace(Regex("\\.\\d+"), "").replace("Z", "+00:00"))?.time } catch (_: Exception) { null }
         val rising = sunTime("next_rising"); val setting = sunTime("next_setting")
         val windUnit = app.ha.states[we]?.attrs?.str("wind_speed_unit").orEmpty().ifEmpty { "km/h" }
+        val rainUnit = app.ha.states[we]?.attrs?.str("precipitation_unit").orEmpty()
         for (i in 0 until minOf(24, list.length())) {
             val f = list.optJSONObject(i) ?: continue
             val t = try { iso.parse(f.str("datetime").replace(Regex("\\.\\d+"), "").replace("Z", "+00:00")) } catch (_: Exception) { null } ?: continue
@@ -1015,7 +1091,7 @@ internal fun MainActivity.showHourlyForecast() {
             val amount = f.dbl("precipitation")
             val rain = when {
                 prob != null && prob >= 5 -> "💧 " + Math.round(prob) + " %"
-                amount != null && amount > 0 -> "💧 " + Present.num(amount) + " mm"
+                amount != null && amount > 0 -> "💧 " + HomeExtras.rainText(amount, rainUnit)
                 else -> " "
             }
             col.addView(label(12.5f, Skin.fg(0xB3), text = rain).apply { setPadding(0, dp(4), 0, 0) })
@@ -1047,7 +1123,7 @@ internal fun MainActivity.showHourlyForecast() {
                 val prob = f.dbl("precipitation_probability"); val amount = f.dbl("precipitation")
                 col.addView(label(12.5f, Skin.fg(0xB3), text = when {
                     prob != null && prob >= 5 -> "💧 " + Math.round(prob) + " %"
-                    amount != null && amount > 0 -> "💧 " + Present.num(amount) + " mm"
+                    amount != null && amount > 0 -> "💧 " + HomeExtras.rainText(amount, rainUnit)
                     else -> " "
                 }).apply { setPadding(0, dp(4), 0, 0) })
                 days.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (i > 0) marginStart = dp(8) })
@@ -1063,7 +1139,7 @@ internal fun MainActivity.showHourlyForecast() {
  * les capteurs choisis et la courbe des dernières 24 heures du premier capteur.
  */
 internal fun MainActivity.showEnergy(first: String? = null) {
-    val d = android.app.Dialog(this)
+    val d = SheetDialog(this)
     d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
     val box = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL

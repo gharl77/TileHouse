@@ -6,7 +6,8 @@ package com.homepanel.kiosk
  * dans « En lecture »). L'utilisateur peut les recocher ; son choix passe toujours avant la règle.
  */
 object Choices {
-    private fun norm(t: String) = java.text.Normalizer.normalize(t.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
+    private val MARKS = Regex("\\p{M}+")
+    private fun norm(t: String) = java.text.Normalizer.normalize(t.lowercase(), java.text.Normalizer.Form.NFD).replace(MARKS, "")
 
     private val APPLIANCE = Regex("refrigerat|frigo|fridge|congelat|freezer|laveuse|washer|washing|secheuse|dryer|lave.vaisselle|dishwasher|oven|micro.?onde|microwave")
     private val LOCK = Regex("serrure|lock|status of the door")

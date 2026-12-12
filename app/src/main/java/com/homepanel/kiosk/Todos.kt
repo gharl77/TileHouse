@@ -150,6 +150,7 @@ class TodoPanel(private val act: MainActivity) : FrameLayout(act) {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
             setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_DONE) { addItem(); true } else false }
+            keepAwake(act)
         }
         addRow.addView(input, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         addRow.addView(act.label(17f, Skin.onPrimary, true, tr("Ajouter")).apply {
@@ -280,7 +281,7 @@ class TodoPanel(private val act: MainActivity) : FrameLayout(act) {
 
     private fun itemMenu(item: Todos.Item) {
         val name = item.summary
-        val d = android.app.Dialog(act)
+        val d = SheetDialog(act)
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val box = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL

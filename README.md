@@ -78,7 +78,7 @@ memory‑light on aging hardware (developed on a Samsung Galaxy Tab A 10.1, SM�
 - **Quiet hours**: silent notifications and, if you want, a black screen at night.
 - **Smoke and carbon monoxide alarm**: full red screen and siren when a detector goes off, until someone silences it.
 - **Family messages**: short notes pinned at the top of the home screen, written on the tablet or from the web page.
-- **Everyday helpers**: tracked appliances (3D printer, washer, oven…), a good-night summary, a birthday banner, a screen-cleaning mode and a confirmation before unlocking a door.
+- **Everyday helpers**: tracked appliances (3D printer, washer, oven…), a good-night summary, a birthday banner, a screen-cleaning mode and a confirmation before unlocking a door or opening the garage.
 - **Home health**: chips for low batteries and devices offline, only when there is a problem.
 - **Two ways to get around** (*Appearance → Navigation*): **Rooms on the home screen** — the home screen lists the rooms and the tools sit at the top right — or **Rooms on the left of the screen** — the rooms stay in a rail on the left, and in a room the camera and the players sit side by side, with idle players on a single line. Independent of the skin. With the rooms on the left the home screen also shows previews of the tools (lists, running timers, the game in progress), your favourite devices as tiles and the cameras you choose (*Home → Home favourites*, *Tool previews* and *Home cameras* on the web page).
 
@@ -133,7 +133,9 @@ The first screen offers two choices: **Open settings** to connect your Home Assi
 ### 4. Make it a kiosk (recommended)
 
 In TileHouse: *Settings → Kiosk → Set as home app*, choose **TileHouse** and **Always**.
-TileHouse now starts with the tablet, and the Home button always brings you back to it.
+TileHouse now starts with the tablet, and the Home button always brings you back to it. On Android 10 and later this is also what
+brings the dashboard back by itself after an update, and what keeps the timers and the alarms running: Android may pause an app
+that is not in front.
 
 Other useful Android settings for a wall tablet:
 
@@ -183,7 +185,8 @@ Everything can also be done directly on the tablet, from the ⋮ menu in the top
   **Tap an event** to see its end time, place and description, and to ask for a **reminder** (15 min or 1 h before, the day
   before at 7 pm; for an all-day event, the day before or that morning). The reminder arrives in the notification center with a
   sound, is kept on the tablet across restarts, and can be cancelled from the same window. A small bell marks the events
-  that have a reminder.
+  that have a reminder. If the event moves, its reminder follows. If it is no longer on the calendar when the reminder is due,
+  the reminder still rings, in orange, and says that the event may have been cancelled.
 - **Music** (♪ next to the lists, needs the Music Assistant integration): pick the Music Assistant speakers you want on the web
   page (*Tools & media → Music*); the icon appears and turns to the accent colour while one of them plays music from Music Assistant (not when the speaker
   is playing something else, such as AirPlay from a phone or the TV's sound; the window then marks it "Other source"). The window has the
@@ -301,13 +304,16 @@ is *on / open* counts what is off or closed: its window lists exactly those, and
 | `binary_sensor.*`, `input_boolean.*` | state is `on` |
 | Room‑presence sensors (ESPresense, Bermuda…), e.g. `sensor.riley_presence` | state is anything but an absence (`not_home`, `away`, `unknown`…) |
 
+A sensor that is `unavailable` says nothing: the person is counted neither at home nor away until it answers again.
+
 ### Safety alarms, everyday helpers and home health
 
 **Safety alarms.** When a smoke, carbon monoxide or gas detector placed in a room turns on, the tablet wakes up, sounds a siren
 and shows a full red screen with the detector, its room and the time, until someone taps *Silence the alarm*. A **water leak**
 detector does the same in blue, with a softer two-beep sound. Both ignore quiet hours and the notification sound switch, come in
-front of the settings or a camera, and leave an entry in the notification centre. If the tablet's alarm volume is at zero, a real
-alarm raises it. A detector that **stops answering during its alarm** (burnt, unplugged, Home Assistant restarting) does not stop it:
+front of the settings or a camera, and leave an entry in the notification centre. If the tablet's alarm volume is too
+low to be heard, a real alarm raises it: below half of the maximum for smoke, carbon monoxide and gas, at its lowest for a water
+leak. A detector that **stops answering during its alarm** (burnt, unplugged, Home Assistant restarting) does not stop it:
 the siren goes on and the screen says *the detector no longer responds*. *Test the alarm* (tablet and web page, *Alerts & sounds*)
 shows the same screen with the same sound.
 
@@ -317,6 +323,7 @@ shows the same screen with the same sound.
 
 **Confirm before unlocking.** Tapping a locked lock (its tile, or its line in the chip details) asks *Unlock?* with the name of
 the door. Nothing is sent without the second tap, and the window closes by itself after 15 seconds. Locking stays immediate.
+The tile of a closed garage door or gate asks *Open?* in the same way; closing it stays immediate.
 
 **Family messages.** Short notes pinned at the top of the home screen ("Dinner at grandma's at 6"). Write one on the tablet with
 the **+** (keyboard, who signs it, and how long it stays: until midnight, until tomorrow night, or until erased) or from the web
@@ -460,7 +467,8 @@ Long‑press a tile to open its control panel:
 - **Blinds, shades, shutters and curtains**: a drawn window shows the real position: a blind comes down from the top, a
   curtain closes from both sides (device class `curtain`, or a name with "rideau" / "curtain"). Drag in the drawing to
   set the position; open / stop / close buttons below (up and down arrows for a blind, sideways arrows for a curtain).
-  Stop and the drag only appear when the cover supports them.
+  Stop and the drag only appear when the cover supports them. For a garage door or a gate, opening asks for a confirmation here
+  too, when *Locks and garage doors* is on.
 - **Thermostats** are a chip at the top of their room (current temperature → target), not a tile, and are not shown on the home screen; a tap on the chip opens the card: the target in large inside an arc you can drag, a flame (or a snowflake) that
   lights up while it really heats or cools, and an on/off button; on the right, the current temperature between the
   two arrows that raise and lower the target (step taken from the entity). Mode pills are shown only when there is
@@ -536,9 +544,12 @@ data:
 | `image` | a camera or image entity whose snapshot is shown in the card |
 | `sound` | `true` plays the tablet's notification sound (not during quiet hours, except red alerts) |
 | `tag` | replaces an older notification with the same tag; with the message `clear_notification`, removes it |
-| `actions` | up to 3 buttons next to **OK**: `[{"title": "Lock", "service": "lock.lock", "entity_id": "lock.front_door"}]` (optional `data`). Tapping one calls the service and marks the notification read |
+| `actions` | up to 3 buttons next to **OK**: `[{"title": "Lock", "service": "lock.lock", "entity_id": "lock.front_door"}]` (optional `data`). Tapping one calls the service and marks the notification read. A button that unlocks, opens a garage door or a gate, or disarms an alarm asks for a confirmation first (*Alerts & sounds → Locks and garage doors*) |
 
 <img src="docs/screenshots/notification.png" width="860" alt="A notification card with a camera snapshot">
+
+A message longer than **16,000 characters** is ignored, and so is a command sent with the MQTT *retain* flag: the broker would send it
+again at each reconnection.
 
 **Notification center.** A notification stays on screen for at most **30 seconds** (configurable in *Alerts → Notifications* on the tablet,
 *Alerts & sounds* on the web page, or with the number entity *Notification duration*; a shorter `duration` from the automation wins). If nobody taps
@@ -682,7 +693,7 @@ photos and only mute the sounds). Also available as the switch *Quiet hours* in 
 
 **Smoke and carbon monoxide alarm**: when a smoke, carbon monoxide or gas detector placed in a room turns on, the tablet
 wakes up, sounds a siren and shows a red screen with the detector and its room until someone taps *Silence the alarm*.
-It ignores quiet hours and the notification sound switch, and raises the tablet's alarm volume if it is at zero.
+It ignores quiet hours and the notification sound switch, and raises the tablet's alarm volume if it is below half.
 *Test the alarm* (tablet and web page) shows the same screen with the same siren.
 
 <img src="docs/screenshots/screensaver.png" width="860" alt="Screen saver with the time, the date, the weather and what is playing">
@@ -694,11 +705,11 @@ permission when you turn it on.
 
 ### Header sensors
 
-Sensors don't take tile space: temperature, humidity, motion, presence, doors, windows, water leaks, smoke and carbon monoxide detectors and locks are summarised as
+Sensors don't take tile space: temperature, humidity, motion, presence, doors, windows, water leaks, smoke, carbon monoxide and gas detectors and locks are summarised as
 **chips under the room name**. Chips turn orange when something needs attention (door open, motion, leak, unlocked, or a lock
 that no longer answers: *Lock not responding*; just after an operation it reads *Checking the lock…* for up to a minute). The
-chips for lights, doors and windows only appear when something is on or open, and the smoke chip only when a detector is in alarm
-(the Cockpit skin keeps a lamp for each of them on the classic home screen). **Garage doors and gates** that Home Assistant can
+chips for lights, doors and windows only appear when something is on or open, and the smoke chip only when a detector is in alarm or
+no longer answers (*Detector not responding*) (the Cockpit skin keeps a lamp for each of them on the classic home screen). **Garage doors and gates** that Home Assistant can
 operate (`cover` of class `garage`, `gate` or `door`) count as doors, with those that only have a sensor. Tap any chip to see the
 individual devices; the line of an open garage door has a *Close* button, never one to open it.
 
@@ -908,7 +919,8 @@ The structure stays the same (only Cockpit and Comic book move the chips under t
   General*) in the gold caption, with snow and a Santa hat at Christmas; touch it for a *KAPOW!*. Next to it, a ribbon names the
   edition of the moment (*CHRISTMAS EDITION*, *HALLOWEEN EDITION*, *AUTUMN EDITION*…, in the colour of the holiday). Under it,
   between two rules, the issue line *NO. 340 · SUNDAY, DECEMBER 6, 2026* (the issue number is the day of the year) and the cover
-  price, *$0.00*. Then the greeting in a tilted yellow narrative caption and the family's avatars: their **profile photo** from Home Assistant, in
+  price: *$0.00*, or a cost of the house that you choose in *Appearance → Cover price* (for example the average electricity bill
+  per day). Then the greeting in a tilted yellow narrative caption and the family's avatars: their **profile photo** from Home Assistant, in
   colour with a star when at home, greyed out with an *OUT!* bubble when away; touch one to read *Sam is here! (office)*. A
   red *My battery! 12 %* bubble appears when a person's phone is almost flat. A presence sensor takes the photo of the person
   with the same first name; in the web page, under *Who is home*, you can pick another person's photo or upload an image for
@@ -1017,8 +1029,8 @@ has the states — never while you are typing.
 - **Appearance**: language, navigation, skin and night skin, the sections shown, *Rooms and clock* (group devices by category, show the time and the battery) and the background (theme or wallpaper, your photo).
 - **Screen & sleep**: brightness, sleep delay, wake on motion (front camera, or Home Assistant presence sensors), brightness by room
   (the screen dims when the lights of its room are all off), and the screen saver (including the Immich photo frame).
-- **Alerts & sounds**: safety first — **Safety alarms** (smoke, carbon monoxide, water leak, and the test), **Locks** (confirm before
-  unlocking) and **Camera alerts** — then **Notifications** and **Sounds and quiet hours**.
+- **Alerts & sounds**: safety first — **Safety alarms** (smoke, carbon monoxide, water leak, and the test), **Locks and garage doors** (confirm before
+  unlocking or opening) and **Camera alerts** — then **Notifications** and **Sounds and quiet hours**.
 
 The room editor shows one clean row per device: drag ⠿ to reorder, and ✎ (rename for the tablet only) and ✕ (remove) appear
 when you point at a row — they are always visible on a touch screen. Device types are filter chips, and a device that is
@@ -1192,11 +1204,14 @@ TileHouse reopens by itself once the update is installed.
   They are never displayed again once saved, and never included in a backup unless you ask for it.
 - **Wake on motion** is off by default. When you turn it on, the front camera's frames are compared in memory at very low resolution
   and thrown away: nothing is recorded, saved or sent.
-- The web page requires the **PIN** when one is set (5 wrong attempts lock it for a while). Use a PIN on any shared network.
+- The web page requires the **PIN** when one is set: 4 digits at least, and 5 wrong attempts from a device make it wait, longer each
+  time. Use a PIN on any shared network.
 - **Without a PIN**, anyone on your Wi‑Fi can open the page, but not take your tokens and passwords out of the tablet: they cannot
   be exported; changing the address of Home Assistant, MQTT, Immich or Music Assistant to another machine asks for its token or
   password again, so a saved one is never sent elsewhere; and the first PIN can only be chosen on the tablet.
 - The web page only accepts JSON requests from itself (basic CSRF protection) and can only be embedded in a frame by Home Assistant.
+  Without a PIN, it only answers to the tablet's own address or a local name, so that a website cannot pass itself off as the tablet.
+- A notification or a tile cannot unlock a door by accident: with the confirmation on, its button asks first.
 - A web page left open follows app updates: it notices the new version and reloads by itself (or offers a *Reload the page* button
   if you are typing), and says so while the tablet restarts. The version stamp it reads is the only thing, with the translations,
   that is served without the PIN.
@@ -1208,7 +1223,7 @@ TileHouse reopens by itself once the update is installed.
 
 TileHouse was written for old tablets with little memory:
 
-- Native Android views only (no WebView, no Jetpack Compose, no AppCompat); about **35–60 MB** of RAM in use.
+- Native Android views only (no WebView, no Jetpack Compose, no AppCompat); about **65–75 MB** of RAM in use, screen buffers included.
 - Home Assistant's `subscribe_entities` with a filter: the tablet only receives the entities it displays, in compressed form.
 - Large responses are parsed in a streaming way and trimmed; the full device list is only loaded while you edit rooms.
 - Snapshots are decoded at screen size in RGB_565, and only refreshed while visible.

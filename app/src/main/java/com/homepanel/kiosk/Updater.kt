@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -79,7 +80,7 @@ class Updater(private val app: App) {
                 main.post { status = tr("Vérification impossible") + " (${e.message ?: tr("réseau")})"; changed(); cb?.invoke() }
             }
             override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
-                val text = response.use { if (it.isSuccessful) it.body?.string() else null }
+                val text = response.textOrNull()
                 val rel = try {
                     text?.let { JSONObject(it) }?.let { o ->
                         var apk: String? = null
@@ -152,6 +153,15 @@ class Updater(private val app: App) {
         return false
     }
 
+    /** Demande d'installation en cours : la réponse d'une autre, abandonnée entre-temps, ne compte pas. */
+    private var session = 0
+
+    /** Une demande laissée sans réponse (ou qui a échoué) garde sa copie de l'APK : Android finit par refuser d'en ouvrir une autre. */
+    private fun dropSessions(pi: PackageInstaller) {
+        session = -1
+        for (s in pi.mySessions) try { pi.abandonSession(s.sessionId) } catch (_: Exception) {}
+    }
+
     /** Vérifie l'APK (même application, version) puis l'installe via PackageInstaller. Retourne un message d'erreur ou null. */
     fun installFile(file: File): String? {
         val info = app.packageManager.getPackageArchiveInfo(file.path, 0)
@@ -163,30 +173,41 @@ class Updater(private val app: App) {
         if (err != null) { file.delete(); busy = false; status = err; changed(); return err }
         if (!canInstall()) { busy = false; return status }
         busy = true; status = tr("Installation de la version") + " ${info!!.versionName}…"; changed()
+        val pi = app.packageManager.packageInstaller
+        dropSessions(pi)
         try {
-            val pi = app.packageManager.packageInstaller
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                 .apply { setAppPackageName(app.packageName) }
             val id = pi.createSession(params)
+            session = id
             pi.openSession(id).use { s ->
                 file.inputStream().use { inp -> s.openWrite("tilehouse.apk", 0, file.length()).use { out -> inp.copyTo(out); s.fsync(out) } }
                 // Intention explicite (composant nommé) : Android 8+ ne livre pas les diffusions implicites aux récepteurs du manifeste.
                 val intent = Intent(app, UpdateReceiver::class.java).setAction(ACTION_RESULT)
-                val pending = PendingIntent.getBroadcast(app, id, intent, PendingIntent.FLAG_UPDATE_CURRENT)
+                // Modifiable, et dit clairement : Android y ajoute le résultat, et Android 12 refuse une intention qui ne le précise pas.
+                val pending = PendingIntent.getBroadcast(app, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
                 s.commit(pending.intentSender)
             }
         } catch (e: Exception) {
+            dropSessions(pi)
             busy = false; status = tr("Échec de la mise à jour") + I18n.colon + e.message; changed()
             return status
         } finally { file.delete() }
         return null
     }
 
+    private val forgetQuestion = Runnable { if (status == tr("Confirmez l'installation sur la tablette.")) { status = ""; changed() } }
+
     /** Résultat renvoyé par PackageInstaller. */
     fun onResult(intent: Intent) {
+        val from = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, 0)
+        if (from != 0 && session != 0 && from != session) return
         when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                // La suite appartient à Android, qui ne dit rien si on quitte sa fenêtre sans répondre : un autre essai reste possible.
+                busy = false
                 status = tr("Confirmez l'installation sur la tablette.")
+                main.removeCallbacks(forgetQuestion); main.postDelayed(forgetQuestion, 10 * 60_000L)
                 @Suppress("DEPRECATION")
                 (intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))?.let {
                     try { app.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}

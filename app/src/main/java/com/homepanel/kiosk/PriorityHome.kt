@@ -224,6 +224,9 @@ object HomeFlow {
      */
     fun cardAction(kind: String, flipped: Boolean): String? = when { flipped -> null; kind == "lock" -> "lock"; kind == "light" -> "off"; else -> null }
 
+    /** La pastille [c] dit-elle qu'un détecteur de fumée ou de fuite ne répond pas ? (En alerte, elle est au niveau 2.) */
+    fun silentDetector(c: Present.Chip) = (c.kind == "smoke" || c.kind == "leak") && c.level == 1
+
     /** Une pastille montée en carte : [red] pour une alerte rouge. */
     class Card(val chip: Present.Chip, val red: Boolean)
     class Placed(val cards: List<Card>, val info: List<Present.Chip>)
@@ -241,6 +244,8 @@ object HomeFlow {
                 r.level == HIDDEN -> Unit
                 // « Aucune fumée » n'apprend rien : la fumée ne compte que détectée, et c'est alors une alerte.
                 c.kind == "smoke" && c.level < 1 -> Unit
+                // Un détecteur qui ne répond plus se signale, mais sans la carte rouge de la fumée : ce n'est pas une alerte.
+                silentDetector(c) -> info.add(c)
                 r.level == INFO || !active(c) || !ready(c, r.delay) -> info.add(c)
                 else -> cards.add(Card(c, r.level == RED || c.level >= 2))
             }
@@ -531,19 +536,22 @@ internal fun MainActivity.updatePriorityHeader(chips: List<Present.Chip>, make: 
         }
     }
     val attention = placed.cards; val info = placed.info
+    // Sans Home Assistant, ou avant les premiers états, on ne sait rien ; un détecteur muet peut être masqué par les réglages.
+    val known = app.ha.reachable && app.ha.states.isNotEmpty(); val deaf = chips.any { HomeFlow.silentDetector(it) }
     fun since(list: List<RoomEntity>) = list.mapNotNull { app.ha.states[it.id]?.changed }.filter { it > 0 }.minOrNull()?.let { HomeFlow.since(it, nowMs) }.orEmpty()
     // Rien n'a changé à l'écran : on ne reconstruit pas (cette fonction est rappelée chaque minute pour les durées).
     val key = attention.joinToString("|") { it.chip.text + it.red } + "#" + info.joinToString("|") { it.text } + "#" + lateDoors.size + since(lateDoors) + "/" + lateWindows.size + since(lateWindows) + "/" + since(night.locks) + "/" + inverted.joinToString { k -> k + resting.getValue(k).joinToString(",") { it.id } } + "/" +
-        listOf(lateDoors, lateWindows, night.locks, night.mute, night.settling, night.blind, night.openings, night.lights).joinToString(";") { l -> l.joinToString(",") { it.id } } + app.ha.reachable
+        listOf(lateDoors, lateWindows, night.locks, night.mute, night.settling, night.blind, night.openings, night.lights).joinToString(";") { l -> l.joinToString(",") { it.id } } + app.ha.reachable + known + deaf
     if (key == priorityKey && box.childCount > 0) { refreshPriorityCards(); return }
     priorityKey = key
     box.removeAllViews()
     if (attention.isEmpty()) {
         val kinds = homeRoom().entities.mapNotNull { Present.chipKind(it.id, app.ha.states[it.id]) }.toSet()
         // « Tout est en ordre » ne se dit que si c'est vrai : une serrure déverrouillée ou muette, une porte qui alerte et reste
-        // ouverte peuvent être rangées ailleurs par les réglages, sans que tout soit en ordre pour autant.
-        val openAlerts = night.openings.any { val e = app.ha.states[it.id]; HomeFlow.alerts(it.id, Present.chipKind(it.id, e).orEmpty(), roomName[it.id].orEmpty(), it.name ?: e?.name.orEmpty(), alertOn, alertOff) }
-        val sure = app.ha.reachable && night.locked && !openAlerts
+        // ouverte peuvent être rangées ailleurs par les réglages, sans que tout soit en ordre pour autant. Même chose si le capteur
+        // de cette porte, ou un détecteur de fumée ou de fuite, ne répond pas.
+        val openAlerts = (night.openings + night.blind).any { val e = app.ha.states[it.id]; HomeFlow.alerts(it.id, Present.chipKind(it.id, e).orEmpty(), roomName[it.id].orEmpty(), it.name ?: e?.name.orEmpty(), alertOn, alertOff) }
+        val sure = known && night.locked && !openAlerts && !deaf
         val tint = if (sure) HomeCare.GREEN else Skin.fg(0xB3)
         box.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -551,7 +559,7 @@ internal fun MainActivity.updatePriorityHeader(chips: List<Present.Chip>, make: 
             addView(label(15f, tint, true, if (sure) "✓" else "–").apply { setPadding(0, 0, dp(10), 0) })
             addView(label(15f, tint, text = tr(if (!app.ha.reachable) "Home Assistant ne répond pas" else if (sure) "Tout est en ordre" else "Rien à voir maintenant")))
             // Avec ce qui a été vérifié : « Serrures verrouillées · Portes et fenêtres fermées ».
-            val facts = if (app.ha.reachable) HomeFlow.allClear(kinds, night) else emptyList()
+            val facts = if (known) HomeFlow.allClear(kinds, night) else emptyList()
             if (facts.isNotEmpty()) addView(label(14f, Skin.fg(0xB3), text = facts.joinToString("  ·  ")).apply { setPadding(dp(14), 0, 0, 0); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
     } else {
@@ -668,14 +676,16 @@ internal fun MainActivity.addNightCard(opts: HomeFlow.Options = HomeFlow.Options
 
     val roomOf = HashMap<String, Room>()
     for (r in cfg.rooms) for (e in r.entities) roomOf.putIfAbsent(e.id, r)
+    // Rappelé à chaque changement dans la maison : un texte identique n'est pas réécrit, il referait toute la mise en page.
+    fun TextView.say(t: String) { if (text.toString() != t) text = t }
     val refresh = {
         val night = HomeCare.night(homeRoom(), app.ha.states)
         val lights = night.lights
-        title.text = if (!app.ha.reachable) tr("Home Assistant ne répond pas") else if (lights.isEmpty()) tr("Tout est éteint") else Present.plural(lights.size, tr("1 lumière encore allumée"), tr("lumières encore allumées"))
+        title.say(if (!app.ha.reachable) tr("Home Assistant ne répond pas") else if (lights.isEmpty()) tr("Tout est éteint") else Present.plural(lights.size, tr("1 lumière encore allumée"), tr("lumières encore allumées")))
         // Option : rappeler aussi les serrures restées déverrouillées, sous les pièces encore allumées.
         val locks = if (opts.bool("night", "locks", false) && night.locks.isNotEmpty()) Present.plural(night.locks.size, tr("1 serrure déverrouillée"), tr("serrures déverrouillées")) else ""
         val mute = if (opts.bool("night", "locks", false) && night.mute.isNotEmpty()) Present.plural(night.mute.size, tr("Serrure sans réponse"), tr("serrures sans réponse")) else ""
-        detail.text = listOf(HomeFlow.rooms(lights.mapNotNull { roomOf[it.id]?.name }.distinct()), locks, mute).filter { it.isNotEmpty() }.joinToString("\n")
+        detail.say(listOf(HomeFlow.rooms(lights.mapNotNull { roomOf[it.id]?.name }.distinct()), locks, mute).filter { it.isNotEmpty() }.joinToString("\n"))
         detail.visibility = if (detail.text.isEmpty()) View.GONE else View.VISIBLE
         allOff.visibility = if (lights.isEmpty() || !opts.bool("night", "allOff", true)) View.GONE else View.VISIBLE
         allOff.setOnClickListener {
@@ -718,24 +728,30 @@ internal fun MainActivity.addEnergyCard(opts: HomeFlow.Options) {
     val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
     card.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
     val live = opts.bool("energy", "live", true); val today = opts.bool("energy", "today", true)
+    var shown: List<Triple<String, String, String>>? = null
     val refresh = {
-        row.removeAllViews()
-        val first = cfg.energySensors.first()
-        for (id in cfg.energySensors.take(4)) {
-            val e = app.ha.states[id] ?: continue
+        val first = cfg.energySensors.firstOrNull()
+        val list = cfg.energySensors.take(4).mapNotNull { id ->
+            val e = app.ha.states[id] ?: return@mapNotNull null
             val meter = Energy.cumulative(e)
-            if (if (meter) !today else !live) continue
+            if (if (meter) !today else !live) return@mapNotNull null
             // Un compteur cumulatif : sa consommation récente quand elle est connue (premier capteur), sinon son total.
             val recent = energyToday?.takeIf { meter && id == first && it.value > 0 }
             val value = recent?.let { Energy.format(it.value, e.attrs.str("unit_of_measurement")) } ?: Energy.value(e)
             val note = when { recent == null -> ""; recent.sinceMidnight -> tr("aujourd'hui"); recent.yesterday -> tr("hier"); else -> tr("dernier relevé") }
-            row.addView(LinearLayout(this).apply {
+            Triple(value, e.name, note)
+        }
+        // Rappelé à chaque changement dans la maison, même sans rapport : les chiffres ne sont redessinés que s'ils ont bougé.
+        if (list != shown) {
+            shown = list
+            row.removeAllViews()
+            for ((value, name, note) in list) row.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(label(26f, Skin.ink, true, value).apply { maxLines = 1 })
-                addView(label(13.5f, Skin.mute, text = listOf(e.name, note).filter { it.isNotEmpty() }.joinToString(" · ")).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                addView(label(13.5f, Skin.mute, text = listOf(name, note).filter { it.isNotEmpty() }.joinToString(" · ")).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
             }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (row.childCount > 0) marginStart = dp(16) })
         }
-        showCard(card, row.childCount > 0)
+        showCard(card, list.isNotEmpty())
     }
     refresh(); priorityRefresh.add(refresh)
 }
@@ -890,7 +906,7 @@ private fun infoTint(c: Present.Chip): Int = c.color ?: c.iconTint ?: when (c.ki
     "cover" -> 0xFF64B5F6.toInt()
     "energy", "peak" -> 0xFF34C759.toInt()
     "lock", "door", "window" -> 0xFFFFA726.toInt()
-    "smoke" -> if (c.level >= 1) HomeCare.RED else 0xFF34C759.toInt()
+    "smoke", "leak" -> if (c.level >= 2) HomeCare.RED else if (c.level == 1) 0xFFFFA726.toInt() else 0xFF34C759.toInt()
     "collect" -> 0xFF4DB6AC.toInt()
     "battery", "offline", "wear" -> 0xFFFF8A65.toInt()
     "wx" -> 0xFF4FC3F7.toInt()

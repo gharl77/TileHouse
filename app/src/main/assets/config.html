@@ -413,7 +413,7 @@ details.more>p{margin:6px 0 0}
   <section class="card">
     <h2>Favoris de l'accueil</h2>
     <p class="muted">Quand les pièces sont à gauche de l'écran, l'accueil montre ces appareils en tuiles, utilisables sans ouvrir leur pièce. Ils se choisissent parmi les appareils de vos pièces.</p>
-    <details class="fold"><summary><span class="ft">Appareils</span><span class="sum" id="favSum"></span></summary><div id="favList" class="muted"></div></details>
+    <details class="fold" data-manual="1"><summary><span class="ft">Appareils</span><span class="sum" id="favSum"></span></summary><div id="favList" class="muted"></div></details>
   </section>
   <section class="card">
     <h2>Caméras de l'accueil</h2>
@@ -636,6 +636,10 @@ details.more>p{margin:6px 0 0}
       <div style="flex:1"><label class="f" for="nightSkinEnd">Fin</label><input type="time" id="nightSkinEnd"></div>
     </div>
     <p class="muted">La skin de nuit remplace la skin pendant la plage horaire (par exemple Papier le jour et Néon le soir).</p>
+    <div id="coverPriceBox" hidden>
+      <div class="set"><label class="f" for="coverPrice">Prix de la couverture</label><select id="coverPrice"></select></div>
+      <p class="muted">Skin Bande dessinée : le prix dans l'étoile de l'accueil. Choisissez un capteur de coût de Home Assistant, par exemple la facture d'électricité moyenne par jour. Sans capteur, ou s'il ne répond pas, la couverture est gratuite.</p>
+    </div>
   </section>
   <section class="card">
     <h2>Sections affichées</h2>
@@ -752,9 +756,9 @@ details.more>p{margin:6px 0 0}
     <p class="muted">Quand un détecteur de fumée, de monoxyde ou de fuite d'eau placé dans une pièce se déclenche, la tablette sort de veille, sonne et affiche un écran plein écran (rouge pour la fumée, bleu pour l'eau) jusqu'à ce qu'on touche « Arrêter la sonnerie ». Elle sonne aussi pendant les heures calmes, et remonte le volume d'alarme de la tablette s'il est à zéro.</p>
   </section>
   <section class="card">
-    <h2>Serrures</h2>
-    <label class="check"><input type="checkbox" id="confirmUnlock"> Demander une confirmation avant de déverrouiller une serrure</label>
-    <p class="muted">Un toucher sur une serrure verrouillée demande « Déverrouiller ? » ; rien ne part sans le second toucher. Verrouiller reste immédiat.</p>
+    <h2>Serrures et portes de garage</h2>
+    <label class="check"><input type="checkbox" id="confirmUnlock"> Demander une confirmation avant de déverrouiller ou d'ouvrir</label>
+    <p class="muted">Toucher une serrure verrouillée, une porte de garage ou un portail fermé demande d'abord une confirmation ; rien ne part sans le second toucher. Verrouiller et fermer restent immédiats.</p>
   </section>
   <section class="card">
     <h2>Alertes des caméras</h2>
@@ -837,7 +841,7 @@ details.more>p{margin:6px 0 0}
     <h2>Code PIN</h2>
     <p class="muted">Protège les réglages de la tablette et cette page.</p>
     <div class="row">
-      <input id="pin" type="password" inputmode="numeric" autocomplete="new-password" aria-label="Nouveau code PIN" placeholder="Nouveau code (chiffres)" style="flex:1;width:auto">
+      <input id="pin" type="password" inputmode="numeric" autocomplete="new-password" aria-label="Nouveau code PIN" placeholder="Nouveau code (4 à 12 chiffres)" style="flex:1;width:auto">
       <button id="savePin">Changer</button>
     </div>
     <p class="muted" id="pinInfo"></p>
@@ -914,7 +918,7 @@ details.more>p{margin:6px 0 0}
 const $ = id => document.getElementById(id);
 
 // ---- Traduction : dictionnaire fourni par la tablette (/api/i18n), clé = texte français
-let DICT = {};
+let DICT = {}, dictRead = false;
 const t = s => DICT[s] || s;
 function translatePage() {
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -931,7 +935,8 @@ function translatePage() {
 }
 async function initI18n() {
   try {
-    const r = await (await fetch("/api/i18n")).json();
+    const r = await (await fetch("/api/i18n", {signal: limit(WAIT)})).json();
+    dictRead = true;
     if (r.english) { DICT = r.dict || {}; document.documentElement.lang = "en"; document.title = "TileHouse · Settings"; translatePage(); }
     fillNavSelect();
     const on = document.querySelector("#tabs button.on"); if (on) showTab(on.dataset.tab);
@@ -1026,11 +1031,14 @@ function fillNavSelect() {
 function foldSummary(d) {
   if (d.dataset.manual) return;
   const boxes = d.querySelectorAll("input[type=checkbox]"), sum = d.querySelector(".sum");
-  if (boxes.length) sum.textContent = [...boxes].filter(x => x.checked).length + " " + t("sur") + " " + boxes.length;
+  let next = "";
+  if (boxes.length) next = [...boxes].filter(x => x.checked).length + " " + t("sur") + " " + boxes.length;
   else {
     const picked = [...d.querySelectorAll("li .dot")].filter(x => x.textContent === "✓").length;
-    sum.textContent = d.querySelector("li") ? (picked === 1 ? "1 " + t("choisi") : picked + " " + t("choisis")) : "";
+    next = d.querySelector("li") ? (picked === 1 ? "1 " + t("choisi") : picked + " " + t("choisis")) : "";
   }
+  // Réécrire le même texte réveillerait l'observateur ci-dessous, sans fin, dans Firefox et Safari.
+  if (sum.textContent !== next) sum.textContent = next;
 }
 function watchFolds() {
   for (const d of document.querySelectorAll("details.fold")) {
@@ -1117,6 +1125,11 @@ function el(tag, props, ...kids) {
     else e.setAttribute(k, props[k]);
   }
   for (const k of kids) if (k != null) e.append(k);
+  // Une ligne qu'on touche s'ouvre aussi au clavier (Entrée ou espace) et au lecteur d'écran ; ses propres boutons gardent leurs touches.
+  if (props && props.onclick && (tag === "li" || tag === "div")) {
+    e.tabIndex = 0; e.setAttribute("role", "button");
+    e.addEventListener("keydown", ev => { if (ev.target === e && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); e.click(); } });
+  }
   // « Étiquette puis champ » : l'étiquette donne son nom au champ qui la suit.
   for (const k of e.children) { const f = k.nextElementSibling; if (k.tagName === "LABEL" && !k.htmlFor && f && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName) && !f.hasAttribute("aria-label")) f.setAttribute("aria-label", k.textContent); }
   return e;
@@ -1124,13 +1137,19 @@ function el(tag, props, ...kids) {
 const domain = id => id.split(".")[0];
 const rid = () => "r" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
-async function api(method, path, body) {
-  const r = await fetch(path, {
-    method,
-    headers: {"Content-Type": "application/json", "X-Pin": PIN},
-    body: body ? JSON.stringify(body) : undefined
-  });
-  const j = await r.json().catch(() => ({}));
+// Abandonne une demande après [ms] : restée sans réponse (Wi-Fi coupé), elle bloquerait toutes les suivantes.
+const limit = ms => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; };
+async function api(method, path, body, wait) {
+  let r, j;
+  try {
+    r = await fetch(path, {
+      method,
+      headers: {"Content-Type": "application/json", "X-Pin": PIN},
+      body: body ? JSON.stringify(body) : undefined,
+      signal: wait ? limit(wait) : undefined
+    });
+    j = await r.json().catch(e => { if (r.ok) throw e; return {}; }); // réponse coupée en route : pas un état vide
+  } catch (e) { throw Object.assign(new Error(t("La tablette ne répond pas.")), {offline: true}); }
   if (r.status === 401) { showLogin(PIN ? t("Code incorrect.") : ""); throw new Error("pin"); }
   if (r.status === 409) { const e = new Error(j.error || "Conflit"); e.conflict = j; throw e; }
   if (!r.ok) throw new Error(j.error || (t("Erreur") + " " + r.status));
@@ -1144,7 +1163,7 @@ function showLogin(msg) {
   $("loginPin").focus();
 }
 async function doLogin() {
-  PIN = $("loginPin").value.trim();
+  PIN = $("loginPin").value.trim(); $("loginPin").blur();
   try { sessionStorage.setItem("pin", PIN); } catch (e) {}
   $("login").style.display = "none";
   try { await load(); } catch (e) { if (e.message !== "pin") showLogin(e.message); }
@@ -1153,6 +1172,62 @@ $("loginBtn").onclick = doLogin;
 $("loginPin").addEventListener("keydown", e => { if (e.key === "Enter") doLogin(); });
 
 function flash(text) { $("saved").textContent = text; }
+
+// ------------------------------------------------------------------ envois à la tablette et rafraîchissement de la page
+// Tout changement passe par send() : les envois partent un par un, dans l'ordre. La tablette répond à chacun son état complet ;
+// montré pendant que d'autres choix attendent, il les effaçait de l'écran, puis de la tablette au toucher suivant. La page ne
+// reprend donc que la dernière réponse, et ne se redessine jamais sous un geste ou une saisie (redraw).
+const WAIT = 15000;    // ms sans réponse avant de passer à l'envoi suivant
+let line = Promise.resolve(), waiting = 0, stamp = 0; // la file, les envois sans réponse, et un numéro qui avance à chaque envoi
+let seen = "";         // derniers réglages reçus : ce qui en diffère au prochain suivi a été changé ailleurs
+let resync = 0;        // un envoi a échoué (1 refusé, 2 sans réponse) : l'écran montre peut-être un choix que la tablette n'a pas
+let late = false;      // un dessin attend la fin du geste ou de la saisie
+let draft = 0;         // une ligne ajoutée mais pas encore enregistrée n'existe qu'ici : jusqu'à cette heure, le suivi l'épargne
+const cfgOf = s => JSON.stringify([s.settings, s.home]);
+const newLine = () => { draft = Date.now() + 300000; };
+
+/** L'état répondu par la tablette devient celui de la page. Pas ses pièces : elles ont leur propre numéro (setRooms). */
+function take(s) { S = s; seen = cfgOf(s); stamp++; resync = 0; draft = 0; }
+
+/**
+ * Envoie [body] à son tour et rend l'état répondu. [body] peut être une fonction : elle est lue au moment du départ.
+ * [done] reçoit la réponse avant que l'envoi suivant parte.
+ */
+function send(path, body, done, wait) {
+  waiting++; stamp++;
+  const job = line.then(async () => {
+    let s;
+    try { s = await api("POST", path, typeof body === "function" ? body() : body, wait || WAIT); if (done) done(s); }
+    catch (e) { resync = e.offline ? 2 : 1; throw e; }
+    finally { waiting--; }
+    if (!waiting) { take(s); redraw(); }
+    return s;
+  });
+  line = job.catch(() => {});
+  return job;
+}
+
+// Doigt posé, élément qu'on glisse, liste déroulante ouverte : redessiner à ce moment ferait perdre le geste.
+let press = false, drag = false, openList = null;
+const hear = (names, f) => { for (const n of names) window.addEventListener(n, f, true); };
+const settle = () => setTimeout(() => { if (late) redraw(); }, 60);
+hear(["pointerdown", "keydown"], ev => { if (ev.type === "pointerdown") press = true; openList = ev.target.closest ? ev.target.closest("select") : null; });
+hear(["pointerup", "pointercancel"], () => { press = false; settle(); });
+hear(["dragstart"], () => { drag = true; });
+hear(["dragend", "drop"], () => { drag = false; settle(); });
+hear(["change"], () => { press = false; openList = null; settle(); });
+hear(["focusout"], () => { openList = null; settle(); });
+/** Un geste ou une saisie est-il en cours ? Les deux champs de recherche fixes ne comptent pas : aucun dessin n'y touche. */
+function typing() {
+  const a = document.activeElement;
+  return press || drag || !!(openList && openList.isConnected) || !!document.querySelector("dialog[open]") ||
+    !!(a && a.matches("textarea,input:not([type=checkbox]):not([type=radio]):not([type=range]):not(#navQ):not(#q)"));
+}
+/** Redessine les réglages, ou le fera en quittant le champ : il serait recréé, et ce qu'on y écrit perdu. */
+function redraw() {
+  late = waiting > 0 || typing();
+  if (!late && S) renderSettings();
+}
 
 // ------------------------------------------------------------------ nouvelle version de l'app
 // Après une mise à jour de l'app, une page restée ouverte est périmée : ses réglages ne correspondent plus à la tablette.
@@ -1175,7 +1250,7 @@ async function checkBuild() {
   if (!b) return;
   if (BUILD === null) BUILD = b;
   if (BUILD !== "stale" && b !== BUILD) {
-    if (!editing()) { location.reload(); return; }
+    if (!editing() && !saveTimer && !waiting) { location.reload(); return; }
     BUILD = "stale";
     notice(t("L'app a été mise à jour sur la tablette."), t("Recharger la page"), () => location.reload());
   } else if (wasDown && BUILD !== "stale") notice("");
@@ -1307,7 +1382,9 @@ function renderHomePlan(st) {
   // À l'enregistrement, les cartes d'une pièce ou d'un appareil retirés s'en vont (pas en mode démo, où la maison est fictive).
   const save = () => {
     if (!S.demo && rooms.length) for (const m of plan.moments) m.cards = m.cards.filter(k => hpCardName(k) !== null);
-    return saveSettings({homePlan: plan});
+    const sent = saveSettings({homePlan: plan});
+    renderHomePlan(st); // tout de suite : en touchant vite, on n'attend pas la dernière réponse pour voir la liste bouger
+    return sent;
   };
   // Un type par ligne : où il s'affiche, puis son délai (sans objet pour une pastille discrète ou un type masqué).
   const rules = st.attentionRules || {};
@@ -1335,11 +1412,13 @@ function renderHomePlan(st) {
   const cur = moments.find(m => m.id === hpMoment);
   // Le moment regardé : son nom, son heure (à la minute), ses jours. La tablette les range ensuite par heure.
   const nameIn = $("hpName"), timeIn = $("hpTime"), daysIn = $("hpDays"), two = n => String(n).padStart(2, "0");
-  nameIn.value = cur.name || ""; nameIn.placeholder = t(HP_MOMENT_NAMES[cur.id] || "Moment");
-  timeIn.value = two(Math.floor(cur.from / 60)) + ":" + two(cur.from % 60); daysIn.value = cur.days || "all";
+  if (document.activeElement !== nameIn) nameIn.value = cur.name || "";
+  nameIn.placeholder = t(HP_MOMENT_NAMES[cur.id] || "Moment");
+  if (document.activeElement !== timeIn) timeIn.value = two(Math.floor(cur.from / 60)) + ":" + two(cur.from % 60);
+  daysIn.value = cur.days || "all";
   nameIn.disabled = timeIn.disabled = daysIn.disabled = fixed;
   nameIn.onchange = () => { cur.name = nameIn.value.trim(); save(); };
-  timeIn.onchange = () => { const [h, m] = (timeIn.value || "12:00").split(":").map(Number); cur.from = (h || 0) * 60 + (m || 0); save(); };
+  onTime("hpTime", () => cur.from, m => { cur.from = m; save(); });
   daysIn.onchange = () => { cur.days = daysIn.value; save(); };
   $("hpRemove").disabled = fixed || moments.length < 2;
   $("hpRemove").onclick = () => { if (!confirm(t("Retirer ce moment et sa liste de cartes ?"))) return; plan.moments = moments.filter(m => m !== cur); hpMoment = ""; save(); };
@@ -1349,6 +1428,7 @@ function renderHomePlan(st) {
   const seen = cur.cards.filter(k => hpCardName(k) !== null);
   const rows = seen.concat(all.filter(k => !cur.cards.includes(k) && hpCardName(k) !== null));
   let dragged = "";
+  if (!hpFocus && box.contains(document.activeElement)) hpFocus = document.activeElement.getAttribute("data-f") || "";
   box.replaceChildren(...rows.flatMap(k => {
     const i = seen.indexOf(k), shown = i >= 0, name = hpCardName(k), opts = hpOptions(st, k), note = shown ? ((st.homeNotes || {})[k] || {}).empty : "";
     const arrow = (by, sign, word, off) => el("button", {class: "mini", "data-f": k + "|" + by, title: t(word), "aria-label": t(word) + colon() + name, textContent: sign, disabled: off, onclick: () => hpMove(cur, k, by, save)});
@@ -1412,10 +1492,9 @@ function renderHomePlan(st) {
 
 // ------------------------------------------------------------------ état général
 async function load() {
-  S = await api("GET", "/api/state");
+  const s = await api("GET", "/api/state", undefined, WAIT);
+  take(s); setRooms(s);
   loadBackups();
-  rooms = S.rooms;
-  if (!rooms.find(r => r.id === cur)) cur = rooms.length ? rooms[0].id : null;
   if (HASH[0] === "rooms" && rooms[+HASH[1]]) cur = rooms[+HASH[1]].id;
   renderConn(); renderSettings(); renderRooms(); renderEditor(); renderUpdate(S.update); renderAbout(S.about);
   fillSubnav();
@@ -1425,7 +1504,7 @@ async function load() {
 
 function renderConn() {
   const map = {
-    CONNECTED: [t("● Connecté"), "ok"], CONNECTING: [t("Connexion…"), ""], IDLE: [t("Non configuré"), ""],
+    CONNECTED: [t("● Connecté") + (S.error ? " (" + S.error + ")" : ""), S.error ? "" : "ok"], CONNECTING: [t("Connexion…"), ""], IDLE: [t("Non configuré"), ""],
     DISCONNECTED: [t("Injoignable") + (S.error ? " (" + S.error + ")" : ""), "bad"], AUTH_FAILED: [t("Jeton refusé"), "bad"]
   };
   const [label, c] = S.demo ? [t("● Mode démo"), "ok"] : (map[S.status] || [S.status, ""]);
@@ -1438,7 +1517,7 @@ function renderConn() {
 
 // Un champ modifié (pas encore enregistré) n'est jamais écrasé par le rafraîchissement automatique.
 const dirty = new Set();
-for (const id of ["url", "mqttHost", "mqttPort", "mqttUser", "devName"]) $(id).addEventListener("input", () => dirty.add(id));
+for (const id of ["url", "mqttHost", "mqttPort", "mqttUser", "devName", "immichUrl", "musicUrl"]) $(id).addEventListener("input", () => dirty.add(id));
 
 function renderMqtt() {
   const m = S.mqtt;
@@ -1463,7 +1542,7 @@ $("saveMqtt").onclick = async () => {
   if (pw) data.mqttPass = pw;
   if (data.mqttPass && !data.mqttUser) { alert(t("Entrez aussi le nom d'utilisateur.")); return; }
   // Refusé (adresse changée sans le mot de passe) : on garde ce qui est écrit.
-  try { S = await api("POST", "/api/settings", data); } catch (e) { if (e.message !== "pin") alert(e.message); return; }
+  try { await send("/api/settings", data); } catch (e) { if (e.message !== "pin") alert(e.message); return; }
   for (const id of ["mqttHost", "mqttPort", "mqttUser", "devName"]) dirty.delete(id);
   $("mqttPass").value = "";
   renderSettings();
@@ -1492,7 +1571,9 @@ function renderAbout(a) {
 
 // ---- Accueil : pointes, alertes météo, raccourcis, pastilles, Ce matin
 const hmm = m => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
-const mins = v => { const [a, b] = (v || "0:0").split(":").map(Number); return a * 60 + b; };
+const mins = v => { const [a, b] = v.split(":").map(Number); return a * 60 + b; };
+/** Champ d'heure [id] : [now] est l'heure enregistrée, [save] reçoit la nouvelle. Un champ vidé n'est pas un choix (il enregistrait minuit) : l'heure d'avant revient. */
+function onTime(id, now, save) { const f = $(id); f.onchange = () => { if (f.value) save(mins(f.value)); else f.value = hmm(now()); }; }
 let H = null, EX = null;
 function renderHomeExtras(ex, h) {
   H = h; EX = ex;
@@ -1522,6 +1603,12 @@ function renderHomeExtras(ex, h) {
   $("peakReminder").onchange = () => saveSettings({peakReminder: +$("peakReminder").value});
   $("peakPowerLimit").value = String(st0.peakPowerLimit ?? 50);
   $("peakPowerLimit").onchange = () => { st0.peakPowerLimit = +$("peakPowerLimit").value; saveSettings({peakPowerLimit: st0.peakPowerLimit}); };
+  // Prix de la couverture (bande dessinée)
+  const cp = $("coverPrice");
+  cp.replaceChildren(el("option", {value: "", textContent: t("Gratuit (0,00 $)")}));
+  for (const c of withCurrent(ex.money, h.coverPrice)) cp.append(el("option", {value: c.id, textContent: c.name}));
+  cp.value = h.coverPrice || "";
+  cp.onchange = () => { h.coverPrice = cp.value; saveSettings({coverPrice: cp.value}); };
   // Alertes météo
   if (ex.alerts) tokens($("alertList"), ex.alerts.map(a => ({id: a.id, name: a.name, note: a.id})), h.weatherAlerts,
     next => { h.weatherAlerts = next; saveSettings({weatherAlerts: next}); renderHomeExtras(ex, h); },
@@ -1531,8 +1618,8 @@ function renderHomeExtras(ex, h) {
   if (document.activeElement !== $("mEnd")) $("mEnd").value = hmm(h.morningEnd);
   loadSuggestions();
 }
-$("mStart").onchange = () => saveSettings({morningStart: mins($("mStart").value)});
-$("mEnd").onchange = () => saveSettings({morningEnd: mins($("mEnd").value)});
+onTime("mStart", () => S.home.morningStart, m => saveSettings({morningStart: m}));
+onTime("mEnd", () => S.home.morningEnd, m => saveSettings({morningEnd: m}));
 
 // ---- Choix multiples
 // Ponctuation selon la langue de la page : « mot » et « libellé : » en français, "word" et "label:" en anglais.
@@ -1545,9 +1632,11 @@ function pills(box, items, isOn, toggle, o = {}) {
   box.className = ""; box.replaceChildren();
   const row = el("div", {class: "pills"});
   for (const it of items) {
-    const on = isOn(it);
-    const b = el("button", {class: "pill" + (on ? " on" : ""), disabled: !!o.disabled, title: it.id || "", onclick: () => toggle(it, !on)}, it.name, it.note ? el("small", {textContent: it.note}) : "");
-    b.setAttribute("aria-pressed", on);
+    let on = isOn(it);
+    // Elle change dès le toucher, sans attendre la tablette : un second toucher doit défaire le premier, pas le répéter.
+    const b = el("button", {disabled: !!o.disabled, title: it.id || "", onclick: () => { on = !on; paint(); toggle(it, on); }}, it.name, it.note ? el("small", {textContent: it.note}) : "");
+    const paint = () => { b.className = "pill" + (on ? " on" : ""); b.setAttribute("aria-pressed", on); };
+    paint();
     row.append(b);
   }
   box.append(row);
@@ -1635,7 +1724,7 @@ function renderShortcuts() {
   const doms = ["script", "scene", "button", "input_button"];
   const ents = (cat ? cat.entities : []).filter(e => doms.includes(domain(e.id)));
   const all = ents.map(e => ({id: e.id, name: e.name, note: e.id, area: e.area}));
-  const change = next => { H.shortcuts = next; saveSettings({shortcuts: next}).then(renderShortcuts); };
+  const change = next => { H.shortcuts = next; saveSettings({shortcuts: next}); renderShortcuts(); };
   const tb = $("scTable");
   tb.replaceChildren();
   tb.hidden = !H.shortcuts.length;
@@ -1650,9 +1739,9 @@ function renderShortcuts() {
     row.ondragover = ev => ev.preventDefault();
     row.ondrop = ev => { ev.preventDefault(); if (from < 0 || from === i) return; const next = H.shortcuts.slice(); next.splice(i, 0, next.splice(from, 1)[0]); change(next); };
     const seq = launchable(id)
-      ? el("input", {type: "checkbox", class: "sw", checked: launchOn(id), "aria-label": t("Séquence de lancement") + colon() + it.name, onchange: ev => setLaunch(id, ev.target.checked).then(renderShortcuts)})
+      ? el("input", {type: "checkbox", class: "sw", checked: launchOn(id), "aria-label": t("Séquence de lancement") + colon() + it.name, onchange: ev => setLaunch(id, ev.target.checked)})
       : el("span", {class: "na", title: t("Seules les scènes ont une séquence de lancement."), textContent: "—"});
-    const chk = el("input", {type: "checkbox", class: "sw", checked: checkOn(id), "aria-label": t("Vérification après") + colon() + it.name, onchange: ev => setCheck(id, ev.target.checked).then(renderShortcuts)});
+    const chk = el("input", {type: "checkbox", class: "sw", checked: checkOn(id), "aria-label": t("Vérification après") + colon() + it.name, onchange: ev => setCheck(id, ev.target.checked)});
     row.append(
       el("div", {class: "nm", title: it.id}, el("span", {class: "grip", textContent: "⠿"}), el("div", {style: "min-width:0"}, el("b", {textContent: it.name}), el("small", {textContent: it.id}))),
       el("div", {"data-l": t("Emplacement")}, shortcutPlace(it)),
@@ -1666,7 +1755,7 @@ function renderShortcuts() {
   // Les scènes ajoutées comme appareils d'une pièce ont aussi leur interrupteur (ligne absente s'il n'y en a aucune).
   if (H.shortcuts.length && H.sceneTiles) tb.append(el("div", {class: "r", role: "row"},
     el("div", {class: "foot"}, t("Tuiles de scènes dans les pièces")),
-    el("div", {class: "tg", "data-l": t("Séquence de lancement")}, el("input", {type: "checkbox", class: "sw", checked: launchOn(LAUNCH_TILES), "aria-label": t("Séquence de lancement") + colon() + t("Tuiles de scènes dans les pièces"), onchange: ev => setLaunch(LAUNCH_TILES, ev.target.checked).then(renderShortcuts)})),
+    el("div", {class: "tg", "data-l": t("Séquence de lancement")}, el("input", {type: "checkbox", class: "sw", checked: launchOn(LAUNCH_TILES), "aria-label": t("Séquence de lancement") + colon() + t("Tuiles de scènes dans les pièces"), onchange: ev => setLaunch(LAUNCH_TILES, ev.target.checked)})),
     el("div", {}), el("div", {})));
   tokens($("scList"), all, H.shortcuts, change,
     {rows: true, hideChosen: true, offline: !cat, placeholder: t("Ajouter un raccourci"), empty: t("Aucun raccourci pour l'instant.")});
@@ -1714,7 +1803,7 @@ function renderChipRules() {
     const sts = r.states || (r.states = []);
     const rule = () => !r.entity ? t("Choisissez une entité") : !sts.length ? t("Choisissez au moins un état") : t("quand") + " " + entName(r.entity) + " " + t("est") + " " + sts.map(quote).join(" " + t("ou") + " ");
     const sub = el("div", {class: "t2", textContent: rule()});
-    const head = el("div", {class: "head", onclick: () => { openChip = openChip === i ? -1 : i; renderChipRules(); }}, chipPreview(r), el("div", {class: "grow"}, sub), el("span", {class: "chev", textContent: "›"}));
+    const head = el("div", {class: "head", "aria-expanded": String(openChip === i), onclick: () => { openChip = openChip === i ? -1 : i; renderChipRules(); }}, chipPreview(r), el("div", {class: "grow"}, sub), el("span", {class: "chev", textContent: "›"}));
     const item = el("div", {class: "item" + (openChip === i ? " open" : "")}, head);
     if (openChip === i) {
       const refresh = () => { head.replaceChild(chipPreview(r), head.firstChild); sub.textContent = rule(); };
@@ -1772,7 +1861,7 @@ function renderChipRules() {
     box.append(item);
   });
 }
-$("addChip").onclick = () => { H.customChips.push({entity: "", states: [], text: "", color: "orange"}); openChip = H.customChips.length - 1; renderChipRules(); };
+$("addChip").onclick = () => { H.customChips.push({entity: "", states: [], text: "", color: "orange"}); openChip = H.customChips.length - 1; newLine(); renderChipRules(); };
 
 // Appareils suivis : une ligne repliable par appareil, comme les pastilles personnalisées.
 let openTracker = -1;
@@ -1786,7 +1875,7 @@ function renderTrackers() {
     const where = () => { const rm = (rooms || []).find(x => x.id === r.room); return rm ? t("carte dans") + " " + rm.name : t("pastille sur l'accueil"); };
     const sub = el("div", {class: "t2", textContent: (r.entity || t("Choisissez une entité")) + " · " + where()});
     const title = el("div", {textContent: ((r.icon || "") + " " + (r.name || t("Appareil"))).trim(), style: "font-weight:600;min-width:150px"});
-    const head = el("div", {class: "head", onclick: () => { openTracker = openTracker === i ? -1 : i; renderTrackers(); }}, title, el("div", {class: "grow"}, sub), el("span", {class: "chev", textContent: "›"}));
+    const head = el("div", {class: "head", "aria-expanded": String(openTracker === i), onclick: () => { openTracker = openTracker === i ? -1 : i; renderTrackers(); }}, title, el("div", {class: "grow"}, sub), el("span", {class: "chev", textContent: "›"}));
     const item = el("div", {class: "item" + (openTracker === i ? " open" : "")}, head);
     if (openTracker === i) {
       const field = (label, key, ph, list2) => {
@@ -1811,7 +1900,7 @@ function renderTrackers() {
     box.append(item);
   });
 }
-$("addTracker").onclick = () => { const l = S.settings.trackers || (S.settings.trackers = []); l.push({name: "", icon: "", entity: "", progress: "", remaining: "", title: "", image: "", room: "", notify: false}); openTracker = l.length - 1; renderTrackers(); };
+$("addTracker").onclick = () => { const l = S.settings.trackers || (S.settings.trackers = []); l.push({name: "", icon: "", entity: "", progress: "", remaining: "", title: "", image: "", room: "", notify: false}); openTracker = l.length - 1; newLine(); renderTrackers(); };
 
 const attrCache = {};
 async function attrsOf(id) {
@@ -1822,14 +1911,17 @@ async function attrsOf(id) {
 const feedStatus = {}; // lien → {ok, text} du dernier essai
 async function testFeed(url, done, quiet) {
   if (!url) return;
+  // Un instant après, et jamais pendant une saisie : redessiner les sources effacerait ce qu'on écrit dans l'une d'elles.
+  const show = () => setTimeout(() => { if (typing()) late = true; else done(); }, 60);
   feedStatus[url] = {text: t("Lecture du flux…")};
-  if (!quiet) done(); // appelé pendant un dessin : on ne redessine pas tout de suite
+  if (!quiet) show();
   try {
-    const r = await api("POST", "/api/feed/test", {url});
+    // Vérification d'office (quiet) : la tablette peut répondre de mémoire, au lieu de télécharger chaque flux à chaque ouverture de la page.
+    const r = await api("POST", "/api/feed/test", {url, quiet: !!quiet});
     feedStatus[url] = r.ok ? {ok: true, text: "✓ " + t("Flux lu") + " · " + r.count + " " + t("nouvelles"), first: r.first}
                            : {ok: false, text: "⚠ " + (r.error || t("Aucune nouvelle dans ce flux"))};
   } catch (e) { feedStatus[url] = {ok: false, text: "⚠ " + e.message}; }
-  done();
+  show();
 }
 const siteOf = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return u || ""; } };
 let openSrc = -1;
@@ -1846,7 +1938,7 @@ function renderSources() {
                     : s.entity ? entName(s.entity) + (s.attribute ? " · " + s.attribute : "") : t("Entité à choisir");
     const item = el("div", {class: "item" + (openSrc === i ? " open" : "")});
     item.dataset.idx = i;
-    const head = el("div", {class: "head", onclick: () => { openSrc = openSrc === i ? -1 : i; renderSources(); }},
+    const head = el("div", {class: "head", "aria-expanded": String(openSrc === i), onclick: () => { openSrc = openSrc === i ? -1 : i; renderSources(); }},
       grip(box, item, src, i, () => { openSrc = -1; save(); renderSources(); }),
       el("span", {class: "ico", textContent: rss ? "📰" : "📝"}),
       el("div", {class: "grow"}, el("div", {class: "t1", textContent: s.title || (rss ? t("Flux de nouvelles") : t("Texte (entité)"))}), el("div", {class: "t2", textContent: sub})),
@@ -1856,7 +1948,7 @@ function renderSources() {
     if (openSrc === i) {
       const body = el("div", {class: "body"});
       body.append(el("label", {class: "f", textContent: t("Titre")}),
-        el("input", {value: s.title || "", placeholder: rss ? "Radio-Canada" : t("Météo"), onchange: ev => { s.title = ev.target.value; save(); renderSources(); }}));
+        el("input", {value: s.title || "", placeholder: rss ? "Radio-Canada" : t("Météo"), onchange: ev => { s.title = ev.target.value; save(); }}));
       if (rss) {
         const url = el("input", {type: "url", value: s.url || "", placeholder: "https://exemple.com/rss.xml", onchange: () => { s.url = url.value.trim(); save(); testFeed(s.url, renderSources); }});
         body.append(el("label", {class: "f", textContent: t("Lien du flux (RSS / Atom, XML)")}), url,
@@ -1888,8 +1980,8 @@ function renderSources() {
     if (rss && s.url && !feedStatus[s.url]) testFeed(s.url, renderSources, true);
   });
 }
-$("addFeed").onclick = () => { H.morningSources.push({type: "rss", title: "", url: "", count: 8}); openSrc = H.morningSources.length - 1; renderSources(); };
-$("addSource").onclick = () => { H.morningSources.push({entity: "", attribute: "", title: ""}); openSrc = H.morningSources.length - 1; renderSources(); };
+$("addFeed").onclick = () => { H.morningSources.push({type: "rss", title: "", url: "", count: 8}); openSrc = H.morningSources.length - 1; newLine(); renderSources(); };
+$("addSource").onclick = () => { H.morningSources.push({entity: "", attribute: "", title: ""}); openSrc = H.morningSources.length - 1; newLine(); renderSources(); };
 
 // Flux connus (vérifiés) proposés en un clic ; on peut toujours ajouter n'importe quel autre lien.
 const FEEDS = [
@@ -1981,16 +2073,17 @@ $("crashTest").onclick = async () => {
   try {
     await api("POST", "/api/crash/test", {});
     flash(t("Essai lancé : la tablette redémarre l'application…"));
-    setTimeout(async () => { try { S = await api("GET", "/api/state"); renderAbout(S.about); flash(t("✓ Essai terminé : voyez « Dernier plantage »")); } catch (e) {} }, 9000);
+    setTimeout(async () => { try { renderAbout((await api("GET", "/api/state")).about); flash(t("✓ Essai terminé : voyez « Dernier plantage »")); } catch (e) {} }, 9000);
   } catch (e) { if (e.message !== "pin") alert(e.message); }
 };
-$("crashClear").onclick = async () => { try { S = await api("POST", "/api/crash/clear", {}); renderAbout(S.about); } catch (e) { if (e.message !== "pin") alert(e.message); } };
+$("crashClear").onclick = async () => { try { renderAbout((await api("POST", "/api/crash/clear", {})).about); } catch (e) { if (e.message !== "pin") alert(e.message); } };
 
 // ---- Minuteries favorites
-function renderPresets() {
-  const box = $("timerPresets");
+function renderPresets(force) {
+  const box = $("timerPresets"), a = document.activeElement;
   const list = S.settings.timerPresets || [];
-  if (box.contains(document.activeElement)) return;
+  // Pas pendant qu'on écrit dans un champ. Un bouton ne compte pas : « Retirer » garde le focus, et la ligne retirée restait à l'écran.
+  if (!force && a && a.tagName === "INPUT" && box.contains(a)) return;
   box.replaceChildren();
   const save = () => saveSettings({timerPresets: list.filter(p => p.name && p.minutes > 0)});
   if (!list.length) box.append(el("p", {class: "muted", textContent: t("Aucune minuterie favorite pour l'instant.")}));
@@ -1998,10 +2091,10 @@ function renderPresets() {
     box.append(el("div", {class: "rule"},
       el("div", {style: "flex:2"}, el("label", {class: "f", textContent: t("Nom")}), el("input", {value: p.name || "", placeholder: t("Pâtes"), maxLength: 24, onchange: ev => { p.name = ev.target.value.trim(); save(); }})),
       el("div", {}, el("label", {class: "f", textContent: t("Minutes")}), el("input", {type: "number", min: 1, max: 600, value: p.minutes || "", inputMode: "numeric", onchange: ev => { p.minutes = Math.max(1, Math.min(600, +ev.target.value || 0)); save(); }})),
-      el("button", {class: "mini danger x", textContent: t("Retirer"), onclick: () => { list.splice(i, 1); S.settings.timerPresets = list; save(); renderPresets(); }})));
+      el("button", {class: "mini danger x", textContent: t("Retirer"), onclick: () => { list.splice(i, 1); S.settings.timerPresets = list; save(); renderPresets(true); }})));
   });
 }
-$("addPreset").onclick = () => { (S.settings.timerPresets = S.settings.timerPresets || []).push({name: "", minutes: 10}); renderPresets(); };
+$("addPreset").onclick = () => { (S.settings.timerPresets = S.settings.timerPresets || []).push({name: "", minutes: 10}); newLine(); renderPresets(true); };
 
 // ---- Mise à jour
 function renderUpdate(u) {
@@ -2053,8 +2146,7 @@ async function restoreConfig(cfg) {
   if (cfg.format !== "homepanel-config") { alert(t("Ce fichier n'est pas une sauvegarde de l'app.")); return; }
   if (!confirm(t("Remplacer la configuration actuelle par cette sauvegarde") + " (" + (cfg.rooms || []).length + ") ?")) return;
   try {
-    S = await api("POST", "/api/restore", {config: cfg});
-    rooms = S.rooms; cat = null;
+    await send("/api/restore", {config: cfg}, s => { setRooms(s); cat = null; }, 60000);
     renderConn(); renderSettings(); renderRooms(); renderEditor(true);
     flash(t("✓ Sauvegarde restaurée"));
   } catch (e) { if (e.message !== "pin") alert(e.message); }
@@ -2091,15 +2183,7 @@ $("importFile").onchange = async () => {
   if (!f) return;
   let cfg;
   try { cfg = JSON.parse(await f.text()); } catch (e) { alert(t("Fichier illisible.")); return; }
-  if (cfg.format !== "homepanel-config") { alert(t("Ce fichier n'est pas une sauvegarde de l'app.")); return; }
-  const n = (cfg.rooms || []).length;
-  if (!confirm(t("Remplacer la configuration actuelle par cette sauvegarde") + " (" + n + ") ?")) return;
-  try {
-    S = await api("POST", "/api/restore", {config: cfg});
-    rooms = S.rooms; cat = null;
-    renderConn(); renderSettings(); renderRooms(); renderEditor(true);
-    flash(t("✓ Sauvegarde restaurée"));
-  } catch (e) { if (e.message !== "pin") alert(e.message); }
+  await restoreConfig(cfg);
 };
 
 /**
@@ -2121,6 +2205,7 @@ async function renderPeoplePhotos(ex, selected) {
   avatarEx = ex;
   const box = $("photoPeopleList");
   $("photoPeople").hidden = !selected.length;
+  if (!selected.length) return; // personne : rien à demander à la tablette
   const photos = (S.home && S.home.personPhotos) || {};
   const people = ex.person || [];
   const all = [...people, ...(ex.presence || [])];
@@ -2142,7 +2227,7 @@ async function renderPeoplePhotos(ex, selected) {
     };
     const pick = el("button", {type: "button", textContent: t("Envoyer une image"), onclick: () => { avatarFor = id; $("avatarFile").click(); }});
     const drop = prev[id] ? el("button", {type: "button", textContent: t("Retirer l'image"), onclick: async () => {
-      try { S = await api("POST", "/api/avatar/delete", {id}); renderPeoplePhotos(ex, selected); flash(t("✓ Enregistré sur la tablette")); } catch (e) { if (e.message !== "pin") alert(e.message); }
+      try { await send("/api/avatar/delete", {id}); renderPeoplePhotos(ex, selected); flash(t("✓ Enregistré sur la tablette")); } catch (e) { if (e.message !== "pin") alert(e.message); }
     }}) : null;
     box.append(el("div", {class: "avatar-row"}, face, el("strong", {textContent: name}), sel, pick, drop));
   }
@@ -2158,7 +2243,7 @@ $("avatarFile").onchange = async () => {
     const res = await fetch("/api/avatar/upload", {method: "POST", headers, body: f});
     const j = await res.json();
     if (!res.ok) throw new Error(j.error || res.status);
-    S = j; flash(t("✓ Photo enregistrée"));
+    take(j); flash(t("✓ Photo enregistrée"));
     renderPeoplePhotos(avatarEx, S.home ? S.home.persons : []);
   } catch (e) { alert(e.message); }
 };
@@ -2357,7 +2442,7 @@ function renderHome() {
   floors.forEach((f, i) => {
     const li = el("li", {style: "cursor:default"});
     li.dataset.idx = i;
-    li.append(grip(fl, li, floors, i, () => saveSettings({floorOrder: floors.map(x => x.id)})), el("span", {class: "n", textContent: f.name}));
+    li.append(grip(fl, li, floors, i, () => { h.floors = floors; saveSettings({floorOrder: floors.map(x => x.id)}); renderHome(); }), el("span", {class: "n", textContent: f.name}));
     fl.append(li);
   });
 }
@@ -2401,6 +2486,7 @@ function renderSettings() {
   const ns = $("nightSkin");
   if (!ns.options.length) { ns.append(el("option", {value: "", textContent: t("Aucune")})); for (const [k, n] of S.skins || []) ns.append(el("option", {value: k, textContent: n})); }
   ns.value = st.nightSkin || "";
+  $("coverPriceBox").hidden = sk.value !== "bd" && ns.value !== "bd";
   const hm2 = m => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
   if (document.activeElement !== $("nightSkinStart")) $("nightSkinStart").value = hm2(st.nightSkinStart);
   if (document.activeElement !== $("nightSkinEnd")) $("nightSkinEnd").value = hm2(st.nightSkinEnd);
@@ -2441,11 +2527,11 @@ function renderSettings() {
   $("quietStart").value = hm(st.quietStart); $("quietEnd").value = hm(st.quietEnd);
   $("photoRow").hidden = st.dimStyle !== "photos";
   $("photoSeconds").value = String(st.photoSeconds);
-  if (document.activeElement !== $("immichUrl")) $("immichUrl").value = st.immichUrl || "";
-  if (document.activeElement !== $("musicUrl")) $("musicUrl").value = st.musicUrl || "";
+  if (document.activeElement !== $("immichUrl") && !dirty.has("immichUrl")) $("immichUrl").value = st.immichUrl || "";
+  if (document.activeElement !== $("musicUrl") && !dirty.has("musicUrl")) $("musicUrl").value = st.musicUrl || "";
   $("musicToken").placeholder = st.hasMusicToken ? t("•••••••• jeton enregistré (laisser vide pour le garder)") : t("Jeton de Music Assistant");
   $("immichKey").placeholder = st.hasImmichKey ? t("•••••••• clé enregistrée (laisser vide pour la garder)") : t("Clé API d'Immich");
-  if (st.dimStyle === "photos") loadPhotoSources(st);
+  if (st.dimStyle === "photos") loadPhotoSources();
   $("unreadInfo").textContent = st.unreadNotices ? "(" + st.unreadNotices + " " + t("non lues") + ")" : "";
   $("motionWakeRow").hidden = !st.frontCamera;
   $("dimStyle").value = st.dimStyle;
@@ -2481,13 +2567,16 @@ function renderSettings() {
 }
 
 $("demo").onchange = async () => {
-  try { await api("POST", "/api/demo", {on: $("demo").checked}); location.reload(); }
+  try { await send("/api/demo", {on: $("demo").checked}); location.reload(); }
   catch (e) { if (e.message !== "pin") alert(e.message); }
 };
 
 $("saveConn").onclick = async () => {
+  const demo = S && S.demo;
   try {
-    S = await api("POST", "/api/connection", {url: $("url").value.trim(), token: $("token").value.trim()});
+    const s = await send("/api/connection", {url: $("url").value.trim(), token: $("token").value.trim()});
+    // Se connecter quitte la démo : la page repart de la vraie maison, sinon la prochaine retouche enregistrerait les pièces fictives à sa place.
+    if (demo !== s.demo) { location.reload(); return; }
     dirty.delete("url");
     $("token").value = "";
     cat = null; renderConn(); flash(t("Connexion en cours…"));
@@ -2495,8 +2584,11 @@ $("saveConn").onclick = async () => {
 };
 
 async function saveSettings(data) {
-  try { S = await api("POST", "/api/settings", data); renderSettings(); flash(t("✓ Enregistré sur la tablette")); return true; }
-  catch (e) { if (e.message !== "pin") flash("⚠ " + e.message); return false; }
+  if (!S) return false; // page pas encore chargée : ses cases ne disent rien de la tablette
+  // Le choix est noté ici dès le toucher : le suivant en tient compte, et un dessin fait avant la réponse le montre encore.
+  for (const k in data) for (const o of [S.settings, S.home]) if (o && k in o && data[k] !== null) o[k] = data[k];
+  try { await send("/api/settings", data); flash(t("✓ Enregistré sur la tablette")); return true; }
+  catch (e) { if (e.message !== "pin") flash("⚠ " + e.message); poll(); return false; } // l'écran revient à ce que la tablette a vraiment
 }
 $("wallpaper").onchange = () => saveSettings({wallpaper: $("wallpaper").value});
 $("bgTheme").onchange = () => saveSettings({background: "theme"});
@@ -2519,7 +2611,7 @@ async function loadPhotoPreview(st) {
 $("photoVeilLevel").onchange = () => saveSettings({photoVeilLevel: +$("photoVeilLevel").value});
 $("photoNext").onclick = async () => {
   $("photoInfo").textContent = t("Nouvelle photo demandée à Immich…");
-  try { S = await api("POST", "/api/wallpaper/next", {}); setTimeout(load, 6000); } catch (e) { if (e.message !== "pin") alert(e.message); }
+  try { await send("/api/wallpaper/next", {}); setTimeout(poll, 6000); } catch (e) { if (e.message !== "pin") alert(e.message); }
 };
 $("photoPick").onclick = () => $("photoFile").click();
 $("photoFile").onchange = async () => {
@@ -2534,28 +2626,27 @@ $("photoFile").onchange = async () => {
     const res = await fetch("/api/wallpaper/upload", {method: "POST", headers, body: f});
     const j = await res.json();
     if (!res.ok) throw new Error(j.error || res.status);
-    S = j; photoRev = null; renderSettings();
+    take(j); photoRev = null; renderSettings();
     $("photoInfo").textContent = t("✓ Photo enregistrée : c'est maintenant le fond d'écran.");
     flash(t("✓ Photo enregistrée"));
   } catch (e) { $("photoInfo").textContent = "⚠️ " + e.message; }
 };
 $("photoDelete").onclick = async () => {
   if (!confirm(t("Supprimer la photo de la tablette ?"))) return;
-  try { S = await api("POST", "/api/wallpaper/delete", {}); photoRev = null; renderSettings(); $("photoInfo").textContent = t("Photo supprimée."); } catch (e) { if (e.message !== "pin") alert(e.message); }
+  try { await send("/api/wallpaper/delete", {}); photoRev = null; renderSettings(); $("photoInfo").textContent = t("Photo supprimée."); } catch (e) { if (e.message !== "pin") alert(e.message); }
 };
 $("theme").onchange = () => saveSettings({theme: $("theme").value});
-$("skin").onchange = () => saveSettings({skin: $("skin").value});
+const coverBox = () => { $("coverPriceBox").hidden = $("skin").value !== "bd" && $("nightSkin").value !== "bd"; };
+$("skin").onchange = () => { coverBox(); saveSettings({skin: $("skin").value}); };
 $("layout").onchange = () => saveSettings({layout: $("layout").value});
 $("homeStyle").onchange = () => saveSettings({homeStyle: $("homeStyle").value});
-$("nightSkin").onchange = () => { dependents(); saveSettings({nightSkin: $("nightSkin").value}); };
-const minutesOf = v => { const [a, b] = (v || "0:0").split(":").map(Number); return a * 60 + b; };
-$("nightSkinStart").onchange = () => saveSettings({nightSkinStart: minutesOf($("nightSkinStart").value)});
-$("nightSkinEnd").onchange = () => saveSettings({nightSkinEnd: minutesOf($("nightSkinEnd").value)});
+$("nightSkin").onchange = () => { dependents(); coverBox(); saveSettings({nightSkin: $("nightSkin").value}); };
+onTime("nightSkinStart", () => S.settings.nightSkinStart, m => saveSettings({nightSkinStart: m}));
+onTime("nightSkinEnd", () => S.settings.nightSkinEnd, m => saveSettings({nightSkinEnd: m}));
 $("language").onchange = async () => { await saveSettings({language: $("language").value}); location.reload(); };
 $("dim").onchange = () => saveSettings({dim: +$("dim").value});
 $("group").onchange = () => saveSettings({group: $("group").checked});
 $("clock").onchange = () => saveSettings({clock: $("clock").checked});
-const toMin = v => { const [h, m] = v.split(":").map(Number); return h * 60 + m; };
 $("soundsEnabled").onchange = () => saveSettings({soundsEnabled: $("soundsEnabled").checked});
 // Un réglage qui dépend d'une case n'est modifiable que si elle est cochée (grisé sinon).
 function dependents() {
@@ -2570,7 +2661,7 @@ function dependents() {
 $("mqttEnabled").addEventListener("change", dependents);
 $("brightness").onchange = () => saveSettings({brightness: +$("brightness").value});
 $("quietEnabled").onchange = () => { dependents(); saveSettings({quietEnabled: $("quietEnabled").checked}); };
-$("quietStart").onchange = () => saveSettings({quietStart: toMin($("quietStart").value)});
+onTime("quietStart", () => S.settings.quietStart, m => saveSettings({quietStart: m}));
 function renderNotes(notes, authors) {
   const b = $("noteList");
   b.replaceChildren();
@@ -2578,7 +2669,11 @@ function renderNotes(notes, authors) {
   for (const n of notes) {
     const when = new Date(n.at).toLocaleString([], {weekday: "short", hour: "2-digit", minute: "2-digit"});
     const del = el("button", {textContent: t("Effacer")});
-    del.onclick = async () => { const r = await api("POST", "/api/notes/remove", {id: n.id}); S.settings.familyNotes = r.notes; renderNotes(r.notes, authors); };
+    del.onclick = async () => {
+      del.disabled = true; // un second toucher pendant l'attente le referait
+      try { const r = await api("POST", "/api/notes/remove", {id: n.id}, WAIT); $("noteInfo").textContent = ""; S.settings.familyNotes = r.notes; renderNotes(r.notes, authors); }
+      catch (e) { del.disabled = false; if (e.message !== "pin") $("noteInfo").textContent = "⚠ " + e.message; }
+    };
     const text = el("div", {style: "flex:1"});
     text.append(el("div", {textContent: n.text, style: "color:var(--text,inherit);font-weight:600"}), el("div", {class: "muted", textContent: [n.author, when].filter(Boolean).join(" · ")}));
     const row = el("div", {class: "row", style: "align-items:center;margin-bottom:8px"});
@@ -2591,9 +2686,13 @@ function renderNotes(notes, authors) {
   $("noteAdd").onclick = async () => {
     const text = $("noteText").value.trim();
     if (!text) { $("noteInfo").textContent = t("Écrivez d'abord le message"); return; }
-    const r = await api("POST", "/api/notes/add", {text, author: a.value, keep: $("noteKeep").value});
-    $("noteText").value = ""; $("noteInfo").textContent = "";
-    S.settings.familyNotes = r.notes; renderNotes(r.notes, authors);
+    $("noteAdd").disabled = true;
+    try {
+      const r = await api("POST", "/api/notes/add", {text, author: a.value, keep: $("noteKeep").value}, WAIT);
+      $("noteText").value = ""; $("noteInfo").textContent = "";
+      S.settings.familyNotes = r.notes; renderNotes(r.notes, authors);
+    } catch (e) { if (e.message !== "pin") $("noteInfo").textContent = "⚠ " + e.message; }
+    finally { $("noteAdd").disabled = false; }
   };
 }
 $("quietBlack").onchange = () => saveSettings({quietBlack: $("quietBlack").checked});
@@ -2610,39 +2709,40 @@ $("safetyTest").onclick = async () => {
   try { await api("POST", "/api/safety/test", {}); $("safetyInfo").textContent = t("L'alarme sonne sur la tablette : touchez « Arrêter la sonnerie »."); }
   catch (e) { $("safetyInfo").textContent = t("Essai impossible."); }
 };
-$("quietEnd").onchange = () => saveSettings({quietEnd: toMin($("quietEnd").value)});
+onTime("quietEnd", () => S.settings.quietEnd, m => saveSettings({quietEnd: m}));
 $("photoSeconds").onchange = () => saveSettings({photoSeconds: +$("photoSeconds").value});
 let photoSourcesLoaded = false;
-async function loadPhotoSources(st) {
-  if (photoSourcesLoaded) { $("photoSource").value = st.photoSource; return; }
+async function loadPhotoSources() {
+  // L'album enregistré est lu au moment de s'en servir : la liste arrive parfois après la réponse d'un autre réglage.
+  const s = $("photoSource"), saved = () => S.settings.photoSource || "";
+  if (photoSourcesLoaded) { s.value = saved(); return; }
   photoSourcesLoaded = true;
-  const s = $("photoSource");
   try {
     const r = await api("GET", "/api/photo-sources");
     s.replaceChildren(el("option", {value: "", textContent: t("— Aucune —")}));
     for (const p of r.sources) s.append(el("option", {value: p.id, textContent: p.name}));
     $("immichInfo").textContent = r.error ? "⚠ " + r.error : (r.sources.length ? "✓ " + t("Immich répond") : "");
     if (r.error) photoSourcesLoaded = false;
-  } catch (e) { photoSourcesLoaded = false; s.replaceChildren(el("option", {value: "", textContent: t("Albums indisponibles")})); }
-  s.value = st.photoSource;
+  } catch (e) { photoSourcesLoaded = false; s.replaceChildren(el("option", {value: "", textContent: t("Albums indisponibles")})); return; }
+  s.value = saved();
 }
 $("saveMusic").onclick = async () => {
   const body = {musicUrl: $("musicUrl").value.trim()};
   if ($("musicToken").value.trim()) body.musicToken = $("musicToken").value.trim();
-  try { S = await api("POST", "/api/settings", body); } catch (e) { if (e.message !== "pin") alert(e.message); return; }
-  $("musicToken").value = "";
+  try { await send("/api/settings", body); } catch (e) { if (e.message !== "pin") alert(e.message); return; }
+  dirty.delete("musicUrl"); $("musicToken").value = "";
   renderSettings();
   $("musicInfo").textContent = t("Enregistré.");
 };
 $("saveImmich").onclick = async () => {
   const body = {immichUrl: $("immichUrl").value.trim()};
   if ($("immichKey").value.trim()) body.immichKey = $("immichKey").value.trim();
-  try { S = await api("POST", "/api/settings", body); } catch (e) { if (e.message !== "pin") alert(e.message); return; }
-  $("immichKey").value = "";
+  try { await send("/api/settings", body); } catch (e) { if (e.message !== "pin") alert(e.message); return; }
+  dirty.delete("immichUrl"); $("immichKey").value = "";
   renderSettings();
   photoSourcesLoaded = false;
   $("immichInfo").textContent = t("Test…");
-  loadPhotoSources({photoSource: $("photoSource").value});
+  loadPhotoSources();
 };
 $("photoSource").onchange = () => { const s = $("photoSource"); saveSettings({photoSource: s.value, photoSourceName: s.value ? s.options[s.selectedIndex].text : ""}); };
 $("noticeSeconds").onchange = () => saveSettings({noticeSeconds: +$("noticeSeconds").value});
@@ -2652,7 +2752,7 @@ $("dimStyle").onchange = () => {
   $("dimBrightRow").hidden = v === "black";
   $("photoRow").hidden = v !== "photos";
   saveSettings({dimStyle: v});
-  if (v === "photos") loadPhotoSources({photoSource: ""});
+  if (v === "photos") loadPhotoSources();
 };
 $("dimBrightness").oninput = () => { $("dimBrightVal").textContent = $("dimBrightness").value; };
 $("dimBrightness").onchange = () => saveSettings({dimBrightness: +$("dimBrightness").value});
@@ -2664,10 +2764,11 @@ $("alertSeconds").onchange = () => saveSettings({alertSeconds: +$("alertSeconds"
 $("savePin").onclick = async () => {
   const p = $("pin").value.trim();
   if (p && !/^\d{4,12}$/.test(p)) { alert(t("Le code doit contenir de 4 à 12 chiffres.")); return; }
-  if (!(await saveSettings({pin: p}))) return;
-  PIN = p;
-  try { sessionStorage.setItem("pin", PIN); } catch (e) {}
-  $("pin").value = "";
+  // Le nouveau code sert dès la réponse, avant tout dessin : une demande partie avec l'ancien rouvrait la fenêtre « Code incorrect. ».
+  try { await send("/api/settings", {pin: p}, () => { PIN = p; try { sessionStorage.setItem("pin", PIN); } catch (e) {} }); }
+  catch (e) { if (e.message !== "pin") flash("⚠ " + e.message); return; }
+  $("pin").value = ""; renderSettings();
+  flash(t("✓ Enregistré sur la tablette"));
 };
 
 // ------------------------------------------------------------------ pièces
@@ -2680,27 +2781,43 @@ function changed(opts) {
   saveTimer = setTimeout(saveRooms, 500);
 }
 
-let saving = false;
+// Numéro de la liste de pièces que la page montre, à part de S : pris dans la réponse d'un réglage sans ses pièces, il faisait
+// accepter une vieille liste par-dessus ce qui venait d'être changé sur la tablette.
+let roomsRev = -1;
+function setRooms(s) {
+  rooms = s.rooms; roomsRev = s.rev;
+  if (!rooms.find(r => r.id === cur)) cur = rooms.length ? rooms[0].id : null;
+}
+const shape = list => JSON.stringify(list.map(r => [r.id, r.name, r.entities.map(e => [e.id, e.name || ""])]));
+const lost = new Set(); // listes envoyées dont la réponse s'est perdue : la tablette en a peut-être gardé une
+/** Enregistre les pièces telles qu'elles sont au moment du départ ; rend false si ce n'est pas fait. */
 async function saveRooms() {
-  saveTimer = null;
-  saving = true;
+  clearTimeout(saveTimer); saveTimer = null;
+  let sent = "";
   try {
-    const s = await api("POST", "/api/rooms", {rooms, rev: S.rev});
-    S.rev = s.rev;
+    await send("/api/rooms", () => { sent = shape(rooms); return {rooms, rev: roomsRev}; }, s => { roomsRev = s.rev; });
+    lost.clear();
     flash(t("✓ Enregistré sur la tablette"));
+    return true;
   } catch (e) {
-    if (e.conflict) adoptRooms(e.conflict, "⚠ " + e.message + " " + t("Refaites votre dernière modification."));
-    else if (e.message !== "pin") flash("⚠ " + e.message);
-  } finally { saving = false; }
+    if (e.conflict && lost.has(shape(e.conflict.rooms || []))) { // la tablette a notre envoi d'avant, pas le changement de quelqu'un d'autre
+      lost.clear(); roomsRev = e.conflict.rev;
+      return saveRooms();
+    }
+    if (e.conflict) { lost.clear(); adoptRooms(e.conflict, "⚠ " + e.message + " " + t("Refaites votre dernière modification.")); }
+    else if (e.offline) {
+      lost.add(sent);
+      flash("⚠ " + e.message + " " + t("Nouvel essai dans quelques secondes."));
+      if (!saveTimer) saveTimer = setTimeout(saveRooms, 4000);
+    } else if (e.message !== "pin") flash("⚠ " + e.message);
+    return false;
+  }
 }
 
 /** Reprend la liste des pièces de la tablette (modifiée ailleurs). */
 function adoptRooms(s, msg) {
-  rooms = s.rooms;
-  S.rev = s.rev;
-  if (!rooms.find(r => r.id === cur)) cur = rooms.length ? rooms[0].id : null;
-  renderRooms();
-  if (!document.activeElement || !document.activeElement.closest || !document.activeElement.closest("#roomEd")) renderEditor();
+  setRooms(s);
+  renderRooms(); redrawEditor();
   flash(msg);
 }
 
@@ -2791,13 +2908,10 @@ $("import").onclick = async () => {
   if (!confirm(t("Créer une pièce pour chaque zone Home Assistant qui n'existe pas encore, avec ses appareils principaux ?"))) return;
   flash(t("Import en cours…"));
   try {
-    clearTimeout(saveTimer);
-    if (saveTimer) await saveRooms();
-    S = await api("POST", "/api/import");
-    rooms = S.rooms;
-    if (!cur && rooms.length) cur = rooms[0].id;
+    if (saveTimer && !(await saveRooms())) return; // l'import remplace la liste : la dernière retouche d'abord
+    const s = await send("/api/import", undefined, setRooms, 60000);
     renderRooms(); renderEditor(true);
-    flash(S.imported ? "✓ " + S.imported + " " + t("pièce(s) importée(s)") : t("Aucune nouvelle zone à importer"));
+    flash(s.imported ? "✓ " + s.imported + " " + t("pièce(s) importée(s)") : t("Aucune nouvelle zone à importer"));
   } catch (e) { if (e.message !== "pin") flash("⚠ " + e.message); }
 };
 
@@ -2822,7 +2936,16 @@ function setAreaFilterFor(r) {
   $("fArea").value = r && r.area && cat.areas.some(a => a.id === r.area) ? r.area : "*";
 }
 
+/** Redessine l'éditeur, sauf pendant qu'on renomme un appareil : ce sera fait en quittant le champ. */
+let edLate = false;
+function redrawEditor() {
+  const a = document.activeElement;
+  edLate = !!(a && a.matches("#selList input"));
+  if (!edLate) renderEditor();
+}
+
 function renderEditor(roomSwitched) {
+  edLate = false;
   const r = rooms.find(x => x.id === cur);
   $("noRoom").hidden = !!r;
   $("roomEd").hidden = !r;
@@ -2847,8 +2970,10 @@ function renderEditor(roomSwitched) {
       const inp = el("input", {value: e.name || "", placeholder: c ? c.name : e.id, title: t("Nom affiché dans l'app seulement")});
       const done = () => {
         const v = inp.value.trim();
-        if (v === (e.name || "")) { nameBox.textContent = shown; return; } // rien de changé : pas d'enregistrement
-        if (v) e.name = v; else delete e.name;
+        // La liste a pu être relue pendant qu'on écrivait : le nom va à l'appareil de la liste d'aujourd'hui.
+        const it = ((rooms.find(x => x.id === r.id) || {}).entities || []).find(x => x.id === e.id);
+        if (!it || v === (e.name || "")) { if (edLate) renderEditor(); else nameBox.textContent = shown; return; } // rien de changé : pas d'enregistrement
+        if (v) it.name = v; else delete it.name;
         changed();
       };
       inp.onkeydown = ev => { if (ev.key === "Enter") inp.blur(); else if (ev.key === "Escape") { inp.value = e.name || ""; inp.blur(); } };
@@ -2887,7 +3012,11 @@ function renderCatalog() {
     (!q || e.name.toLowerCase().includes(q) || e.id.includes(q)));
   $("catMsg").textContent = list.length + " " + t("appareil(s)") + (list.length > MAX_ROWS ? " — " + t("affinez la recherche pour tout voir") : "") + ". " + t("Cliquez pour ajouter.");
   for (const e of list.slice(0, MAX_ROWS)) {
-    ul.append(el("li", {title: e.name + "\n" + e.id, onclick: () => { r.entities.push({id: e.id}); changed(); }},
+    ul.append(el("li", {title: e.name + "\n" + e.id, onclick: () => {
+      const room = rooms.find(x => x.id === cur); if (!room) return; // la pièce d'aujourd'hui : la liste a pu être relue depuis le dessin
+      if (!room.entities.some(x => x.id === e.id)) room.entities.push({id: e.id});
+      changed();
+    }},
       el("span", {class: "dot", textContent: ICON[domain(e.id)] || "•"}),
       el("div", {class: "info"}, el("div", {textContent: e.name}),
         el("div", {class: "id", textContent: e.id + (e.area && areaName[e.area] ? " · " + areaName[e.area] : "")})),
@@ -2910,8 +3039,8 @@ async function loadCatalog(fresh) {
     fa.replaceChildren(el("option", {value: "*", textContent: t("Toutes les zones")}), el("option", {value: "", textContent: t("Sans zone")}));
     for (const a of cat.areas) fa.append(el("option", {value: a.id, textContent: a.name}));
     setAreaFilterFor(rooms.find(x => x.id === cur));
-    renderEditor();
-    renderHome();
+    redrawEditor();
+    if (typing()) late = true; else renderHome();
     // Home Assistant démarre encore : sa liste est incomplète, on la redemande un peu plus tard.
     if (cat.partial) {
       flash(t("Home Assistant démarre : la liste des entités se complète…"));
@@ -2936,28 +3065,39 @@ drawTypePills();
 $("fArea").append(el("option", {value: "*", textContent: t("Toutes les zones")}));
 for (const id of ["q", "fArea", "fType", "fHidden"]) $(id).addEventListener(id === "q" ? "input" : "change", renderCatalog);
 
-// Suivi de l'état de connexion
-setInterval(async () => {
-  if (!S || $("login").style.display === "grid") return;
+// Suivi de la tablette : état de la connexion, et ce qui a été changé ailleurs (tablette, autre page, Home Assistant).
+// Une lecture à la fois, et aucune quand la page est cachée : chacune fait refaire l'état complet à la tablette.
+let polling = false;
+async function poll() {
+  if (polling || waiting || (S && document.hidden) || $("login").style.display === "grid") return;
+  polling = true;
   try {
-    const s = await api("GET", "/api/state");
-    S.status = s.status; S.demo = s.demo; S.error = s.error; S.url = s.url; S.hasToken = s.hasToken; S.mqtt = s.mqtt;
+    // La tablette ne répondait pas à l'ouverture de la page (redémarrage, Wi-Fi) : on reprend du début.
+    if (!S) { if (!dictRead) await initI18n(); await load(); flash(""); return; }
+    const n = stamp, s = await api("GET", "/api/state", undefined, WAIT);
+    if (n !== stamp) return; // un envoi est parti pendant la lecture : cet état date d'avant lui
+    // Démo commencée ou quittée ailleurs : ce n'est plus la même maison, rien de cette page ne doit y être enregistré.
+    if (s.demo !== S.demo) { if (!typing()) location.reload(); return; }
     // Pièces modifiées ailleurs (tablette, autre navigateur) : on se synchronise si rien n'est en cours ici.
-    if (s.rev !== S.rev && !saveTimer && !saving) adoptRooms(s, t("↻ Pièces mises à jour depuis la tablette"));
-    // La page a été chargée pendant que la tablette démarrait : les listes tirées des états (appareils comptés, portes et
-    // fenêtres) étaient incomplètes. On les reprend dès que les états sont arrivés, sans toucher aux réglages en cours.
-    // Jamais pendant une saisie : tout redessiner effacerait ce qu'on est en train d'écrire. On s'y reprend au prochain passage.
-    const typing = document.activeElement && document.activeElement.matches("input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea,select");
-    if (s.entityCount !== S.entityCount && s.settings && S.settings && !typing) {
-      S.entityCount = s.entityCount; S.settings.summaryDevices = s.settings.summaryDevices; S.settings.openings = s.settings.openings; S.settings.homeNotes = s.settings.homeNotes;
-      renderSettings();
+    if (s.rev !== roomsRev && !saveTimer && !press && !drag) adoptRooms(s, t("↻ Pièces mises à jour depuis la tablette"));
+    // De même pour les réglages : une page restée ouverte enregistrait ses vieilles listes par-dessus de plus récentes. Les listes
+    // tirées des états (appareils comptés, portes et fenêtres), incomplètes au démarrage de la tablette, arrivent aussi par ici.
+    if ((resync || cfgOf(s) !== seen) && !typing() && Date.now() > draft) {
+      const back = resync === 2;
+      take(s); renderSettings();
+      if (back) flash("⚠ " + t("La tablette répond de nouveau : vérifiez votre dernier changement."));
+    } else {
+      S.status = s.status; S.error = s.error; S.url = s.url; S.hasToken = s.hasToken; S.mqtt = s.mqtt;
+      if (late) redraw();
     }
     renderConn(); renderMqtt(); renderUpdate(s.update); renderAbout(s.about);
     if (s.status === "CONNECTED" && !cat) loadCatalog();
-  } catch (e) {}
-}, 4000);
-
-initI18n().then(() => load()).catch(e => { if (e.message !== "pin") flash("⚠ " + e.message); });
+  } catch (e) { if (!S && e.message !== "pin") flash("⚠ " + e.message); }
+  finally { polling = false; }
+}
+setInterval(poll, 4000);
+document.addEventListener("visibilitychange", poll); // page rouverte : à jour avant le premier toucher
+poll();
 </script>
 </body>
 </html>

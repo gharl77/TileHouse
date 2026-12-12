@@ -37,6 +37,20 @@ object Cover {
         return tr("N°") + " " + c.get(Calendar.DAY_OF_YEAR) + " · " + date.uppercase(I18n.locale)
     }
 
+    private val CURRENCIES = mapOf("CAD" to "$", "USD" to "$", "AUD" to "$", "NZD" to "$", "MXN" to "$", "EUR" to "€", "GBP" to "£", "JPY" to "¥", "CHF" to "CHF", "SEK" to "kr", "NOK" to "kr", "DKK" to "kr", "PLN" to "zł")
+
+    /** Symbole d'une monnaie écrite par un capteur (« CAD », « € »…), ou null si [unit] n'en est pas une. */
+    fun currency(unit: String): String? = unit.trim().let { CURRENCIES[it.uppercase()] ?: it.takeIf { s -> s in CURRENCIES.values } }
+
+    /** « 4,35 $ » ou « $4.35 » : le coût que donne [e]. Sans capteur, ou s'il ne répond pas, la couverture est gratuite. */
+    fun price(e: EntityState?): String {
+        val v = e?.state?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return tr("0,00 $")
+        val unit = e.attrs.str("unit_of_measurement").trim()
+        val symbol = currency(unit) ?: unit.ifEmpty { "$" }
+        val n = String.format(I18n.locale, "%.2f", v)
+        return if (I18n.english && symbol.length == 1) (if (v < 0) "-" else "") + symbol + n.removePrefix("-") else "$n $symbol"
+    }
+
     /** Initiale d'un avatar sans photo : la première lettre du prénom. */
     fun initial(name: String): String = name.trim().firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "?"
 
@@ -80,13 +94,14 @@ object Cover {
 
     /**
      * Cartouche du haut d'une pièce, comme dans le tableau de bord : « Pendant ce temps… quelqu'un est là · 2 lumières
-     * allumées » (présence et lumières de la pièce) ; null si la pièce n'a ni l'une ni les autres.
+     * allumées » (présence et lumières de la pièce) ; null si la pièce n'a ni l'une ni les autres. Un appareil qui ne répond pas
+     * ne permet pas de dire « personne en vue » ni « tout est éteint » : il ne compte pas.
      */
     fun roomLine(ids: List<String>, st: Map<String, EntityState>): String? {
         val parts = ArrayList<String>()
-        val occ = ids.mapNotNull { st[it] }.filter { it.domain == "binary_sensor" && it.attrs.optString("device_class") in setOf("motion", "occupancy", "presence") }
+        val occ = ids.mapNotNull { st[it] }.filter { it.domain == "binary_sensor" && !it.silent && it.attrs.optString("device_class") in setOf("motion", "occupancy", "presence") }
         if (occ.isNotEmpty()) parts += if (occ.any { it.state == "on" }) tr("quelqu'un est là") else tr("personne en vue")
-        val lights = ids.mapNotNull { st[it] }.filter { it.domain == "light" }
+        val lights = ids.mapNotNull { st[it] }.filter { it.domain == "light" && !it.silent }
         val on = lights.count { it.state == "on" }
         if (lights.isNotEmpty()) parts += when (on) { 0 -> tr("tout est éteint"); 1 -> "1 " + tr("lumière allumée"); else -> "$on " + tr("lumières allumées") }
         return if (parts.isEmpty()) null else tr("Pendant ce temps…") + " " + parts.joinToString(" · ")
@@ -272,7 +287,7 @@ internal fun MainActivity.updateMasthead() {
     issueRow?.let { row ->
         row.visibility = if (home) View.VISIBLE else View.GONE
         (row.getChildAt(0) as? TextView)?.text = Cover.issue(Calendar.getInstance())
-        (row.getChildAt(1) as? TextView)?.text = tr("0,00 $")
+        (row.getChildAt(1) as? TextView)?.let { showPrice(it, Cover.price(app.ha.states[cfg.coverPrice].takeIf { cfg.coverPrice.isNotEmpty() })) }
     }
 }
 
@@ -282,10 +297,18 @@ internal fun MainActivity.buildIssueRow(): LinearLayout = LinearLayout(this).app
     background = RulesDrawable(Skin.ink, dpf(2f)); setPadding(dp(4), dp(3), 0, dp(3))
     clipChildren = false; clipToPadding = false
     addView(label(14f, Skin.ink, false).apply { letterSpacing = 0.08f; isAllCaps = true; maxLines = 1; Skin.regular?.let { typeface = it } })
-    // Le prix de la couverture, comme sur un vrai magazine (c'est gratuit).
-    addView(bangers(15f, 0xFF16181D.toInt(), tr("0,00 $")).apply {
-        background = Skin.burst(this@buildIssueRow); setPadding(dp(20), dp(15), dp(20), dp(15)); rotation = 8f; isAllCaps = false
+    // Le prix de la couverture, comme sur un vrai magazine : un coût de la maison, ou « 0,00 $ ».
+    addView(bangers(15f, 0xFF16181D.toInt(), "").apply {
+        background = Skin.burst(this@buildIssueRow); rotation = 8f; isAllCaps = false; showPrice(this, Cover.price(null))
     }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(10); topMargin = -dp(14); bottomMargin = -dp(14) })
+}
+
+/** Écrit le prix dans son étoile, élargie pour un long montant (le plein de l'étoile fait 60 % de sa largeur). */
+private fun MainActivity.showPrice(v: TextView, text: String) {
+    if (v.text.toString() == text) return
+    v.text = text
+    val side = maxOf(dp(20), (v.paint.measureText(text) * 0.36f).toInt())
+    v.setPadding(side, dp(15), side, dp(15))
 }
 
 /** Cartouche d'une caméra en bande dessinée : « Pendant ce temps… Salon » (la pièce de la caméra), sinon null. */
@@ -331,6 +354,8 @@ internal fun MainActivity.updateCover() {
     val st = app.ha.states
     if (!cfg.demo) app.ha.setCoverEntities(Avatars.wanted(cfg.persons, cfg.personPhotos, st))
     val people = cfg.persons.mapNotNull { id -> st[id]?.let { Avatars.Person.of(id, it, cfg, st) } }
+    // Une présence injoignable ne veut pas dire que la personne est sortie.
+    val mute = cfg.persons.filter { st[it]?.state == "unavailable" }.toSet()
     val greeting = Themes.greeting(cfg, now.get(Calendar.HOUR_OF_DAY))
     // Le titre de l'épisode, à côté du cartouche ; personne à la maison : la maison garde le fort.
     val away = Comic.away(cfg.persons.mapNotNull { st[it] })
@@ -339,7 +364,7 @@ internal fun MainActivity.updateCover() {
     val episode = Comic.episode(homeTitle(), away, activeGames().any { it.live }, weather?.state.orEmpty(), Comic.celsius(weather), now.get(Calendar.HOUR_OF_DAY), HomeText.nightNow())
     refreshFlash()
     updateNextEpisode()
-    val key = greeting + "|" + episode + "|" + armed + "|" + people.joinToString { it.key } + "|" + I18n.locale
+    val key = greeting + "|" + episode + "|" + armed + "|" + people.joinToString { it.key } + "|" + mute.joinToString() + "|" + I18n.locale
     if (key == coverKey) return
     coverKey = key
     box.removeAllViews()
@@ -365,7 +390,7 @@ internal fun MainActivity.updateCover() {
         val face = AvatarView(this, Cover.initial(p.name), p.home)
         cell.addView(face, FrameLayout.LayoutParams(dp(68), dp(68), Gravity.BOTTOM or Gravity.START))
         Avatars.load(this, p.photoId, dp(112)) { bmp -> if (bmp != null) face.photo = bmp }
-        if (!p.home) cell.addView(miniBubble(tr("Sorti !"), 0xFF16181D.toInt(), 6f),
+        if (!p.home && p.photoId !in mute) cell.addView(miniBubble(tr("Sorti !"), 0xFF16181D.toInt(), 6f),
             FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { leftMargin = dp(34); rightMargin = -dp(40)
                 topMargin = dp(if (p.battery == null) 10 else 70) }) // sous « Ma batterie ! », qui la cacherait
         p.battery?.let { lvl ->
@@ -374,7 +399,7 @@ internal fun MainActivity.updateCover() {
         }
         // Un toucher : qui est là, et où, dans une bulle par-dessus la page (elle peut dépasser la case de l'avatar).
         cell.isClickable = true
-        cell.setOnClickListener { sayAbove(cell, Cover.whereabouts(p.name, p.home, p.where)) }
+        cell.setOnClickListener { sayAbove(cell, if (p.photoId in mute) p.name + I18n.colon + tr("Sans réponse") else Cover.whereabouts(p.name, p.home, p.where)) }
         row.addView(cell, LinearLayout.LayoutParams(dp(78), dp(92)).apply { marginEnd = dp(8) })
     }
     if (people.isNotEmpty()) box.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(2); marginStart = dp(4) })
@@ -402,7 +427,11 @@ internal fun MainActivity.refreshFlash() {
     drawFlash(coverReds + flashExtras()) { c ->
         when (c.kind) {
             "parcel" -> openCenter()
-            "late" -> lastChips.firstOrNull { it.kind == "door" }?.let { door -> coverOpen(door) }
+            // Le réfrigérateur n'a pas de pastille « porte » sur l'accueil : le toucher ouvre alors sa pièce.
+            "late" -> {
+                val door = lastChips.firstOrNull { it.kind == "door" }
+                if (door != null) coverOpen(door) else cfg.rooms.indexOfFirst { r -> r.entities.any { it.id == c.entity } }.let { if (it >= 0) openRoom(it) }
+            }
             else -> coverOpen(c)
         }
     }

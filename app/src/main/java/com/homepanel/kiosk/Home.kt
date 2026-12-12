@@ -40,21 +40,23 @@ object HomeText {
         else -> e.state.trim().lowercase() !in AWAY
     }
 
+    private val PRESENCE_WORD = Regex("(?i)\\b(pr[ée]sence|presence|occupancy|tracker|location)\\b")
+    private val PUNCTUATION = Regex("[_\\-:]+")
     /** Prénom affiché : nom de l'entité sans « Presence / Présence », premier mot. */
     fun personName(e: EntityState): String {
-        val cleaned = e.name.replace(Regex("(?i)\\b(pr[ée]sence|presence|occupancy|tracker|location)\\b"), "")
-            .replace(Regex("[_\\-:]+"), " ").trim()
+        val cleaned = e.name.replace(PRESENCE_WORD, "").replace(PUNCTUATION, " ").trim()
         return (cleaned.ifEmpty { e.name }).substringBefore(' ')
     }
 
     fun presence(ids: List<String>, states: Map<String, EntityState>): String {
         if (ids.isEmpty()) return ""
-        val known = ids.mapNotNull { states[it] }
+        // Un capteur injoignable ne dit rien : on ne compte pas la personne comme absente (« unknown », lui, veut dire absent).
+        val (mute, known) = ids.mapNotNull { states[it] }.partition { it.state == "unavailable" }
         if (known.isEmpty()) return ""
         val home = known.filter { isHome(it) }.map { personName(it) }
         return when {
-            home.isEmpty() -> tr("Personne n'est à la maison")
-            home.size == known.size && known.size > 1 -> tr("Tout le monde est à la maison")
+            home.isEmpty() -> if (mute.isEmpty()) tr("Personne n'est à la maison") else ""
+            home.size == known.size && known.size > 1 && mute.isEmpty() -> tr("Tout le monde est à la maison")
             home.size == 1 -> "${home[0]} " + tr("est à la maison")
             else -> home.dropLast(1).joinToString(", ") + " " + tr("et") + " " + home.last() + " " + tr("sont à la maison")
         }
@@ -90,6 +92,7 @@ object HomeText {
         "snowy-rainy" -> tr("Pluie et neige")
         "windy", "windy-variant" -> tr("Venteux")
         "exceptional" -> tr("Exceptionnel")
+        "unavailable", "unknown" -> tr("Non disponible")
         else -> c
     }
 
@@ -108,6 +111,11 @@ object HomeText {
         else -> "🌡️"
     }
 
+    /** Mots courts d'un nom de pièce, reconnus entiers : « Salle familiale » et « Family room » contiennent « ami ». */
+    private val FRIENDS = Regex("\\bamie?s?\\b")
+    private val TEENS = Regex("\\bado(s|lescents?|lescentes?)?\\b")
+    private val TV = Regex("\\btv\\b")
+
     /**
      * Illustration en couleur d'une pièce d'après son nom (bande dessinée) ; une pièce qui porte le prénom d'une personne
      * de la maison ([people]) est une chambre d'enfant.
@@ -116,13 +124,13 @@ object HomeText {
         val n = name.lowercase()
         fun has(vararg w: String) = w.any { it in n }
         return when {
-            has("ami", "guest", "invité", "invite") -> R.drawable.room_c_guest
-            has("enfant", "kid", "bébé", "bebe", "baby", "nursery", "ado") -> R.drawable.room_c_bed_kids
+            FRIENDS.containsMatchIn(n) || has("guest", "invité", "invite") -> R.drawable.room_c_guest
+            TEENS.containsMatchIn(n) || has("enfant", "kid", "bébé", "bebe", "baby", "nursery") -> R.drawable.room_c_bed_kids
             has("chambre", "bedroom", "parent", "master", "maître", "maitre", "dodo") -> R.drawable.room_c_bed
             has("manger", "dining", "repas") -> R.drawable.room_c_dining
             has("cuisine", "kitchen", "cuisinette") -> R.drawable.room_c_kitchen
             has("bureau", "office", "study", "travail") -> R.drawable.room_c_office
-            has("salon", "living", "lounge", "family", "tv", "cinéma", "cinema") -> R.drawable.room_c_sofa
+            TV.containsMatchIn(n) || has("salon", "living", "lounge", "family", "familial", "cinéma", "cinema") -> R.drawable.room_c_sofa
             has("buanderie", "laundry", "lavage", "lessive") -> R.drawable.room_c_laundry
             has("bain", "bath", "douche", "shower", "toilette", "toilet", "wc") -> R.drawable.room_c_bath
             has("garage", "stationnement", "carport") -> R.drawable.room_c_garage
@@ -184,6 +192,8 @@ class WeatherCard(ctx: Context) : LinearLayout(ctx) {
     private var artKey = 0
     private var motion: android.animation.ObjectAnimator? = null
     private var shown = false
+    /** Ce que dit la carte quand sa source n'a pas d'état ; "" quand elle en a un. */
+    private var missing = ""
     /** Jours de prévision affichés (0 = aucun). */
     var forecastDays = 5
 
@@ -212,7 +222,15 @@ class WeatherCard(ctx: Context) : LinearLayout(ctx) {
     }
 
     fun update(e: EntityState?) {
-        if (e == null) { cond.text = tr("Météo non configurée"); temp.text = ""; emoji.text = "🌡️"; details.text = ""; if (Skin.gauges) updateDials(org.json.JSONObject()); return }
+        if (e == null) {
+            // Une source choisie mais sans état : pas encore reçue, ou renommée dans Home Assistant. Rien à configurer dans ce cas.
+            val ha = App.instance.ha
+            val text = if (App.instance.config.weatherEntity.isEmpty()) tr("Météo non configurée") else if (ha.states.isEmpty() || !ha.reachable) tr("Chargement…") else tr("Introuvable")
+            if (Skin.gauges) updateDials(org.json.JSONObject())
+            if (text != missing) { missing = text; cond.text = text; temp.text = ""; emoji.text = "🌡️"; details.text = "" }
+            return
+        }
+        missing = ""
         val a = e.attrs
         val night = HomeText.nightNow()
         emoji.text = HomeText.emoji(e.state, night)
@@ -315,7 +333,7 @@ class WeatherCard(ctx: Context) : LinearLayout(ctx) {
 /** Carte agenda : prochains événements des calendriers choisis. */
 class CalendarCard(ctx: Context) : LinearLayout(ctx) {
     class Event(val title: String, val start: Date, val allDay: Boolean, val color: Int,
-                val end: Date? = null, val location: String = "", val description: String = "")
+                val end: Date? = null, val location: String = "", val description: String = "", /** Un événement qui se répète. */ val recurring: Boolean = false)
 
     /** Appelé quand on touche un événement (ouvre son détail). */
     var onEvent: ((Event) -> Unit)? = null

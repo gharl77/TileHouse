@@ -3,6 +3,7 @@ package com.homepanel.kiosk
 import android.graphics.Color
 import org.json.JSONObject
 import java.text.NumberFormat
+import java.text.SimpleDateFormat
 import java.util.Locale
 
 fun JSONObject.str(k: String): String = if (isNull(k)) "" else optString(k)
@@ -23,7 +24,8 @@ object Present {
 
     fun domain(id: String) = id.substringBefore('.')
     /** Nombre affiché ; une petite valeur négative arrondie à zéro s'écrit « 0 », pas « -0 ». */
-    fun num(v: Double): String = nf.format(v).let { if (it.trimStart('-', '−').all { c -> c == '0' || c == ',' || c == '.' }) it.trimStart('-', '−') else it }
+    fun num(v: Double): String = unsignedZero(nf.format(v))
+    private fun unsignedZero(s: String) = if (s.trimStart('-', '−').all { c -> c == '0' || c == ',' || c == '.' }) s.trimStart('-', '−') else s
 
     /** Domaines dont l'état « inconnu » est normal : une scène jamais lancée, un bouton jamais touché, une caméra au repos. */
     private val STATELESS = setOf("scene", "script", "button", "input_button", "event", "camera")
@@ -111,6 +113,7 @@ object Present {
                 "unlocking" -> tr("Déverrouillage…")
                 "jammed" -> tr("Bloqué")
                 "open" -> tr("Ouvert")
+                "opening" -> tr("Ouverture…")
                 else -> s
             }
             "climate" -> climateStatus(e)
@@ -134,16 +137,42 @@ object Present {
         }
     }
 
-    fun sensorValue(e: EntityState): String {
+    /** Valeur d'un capteur telle qu'on l'affiche. [now] : l'instant présent, pour situer une date. */
+    fun sensorValue(e: EntityState, now: Long = System.currentTimeMillis()): String {
         val unit = e.attrs.str("unit_of_measurement")
-        val n = e.state.toDoubleOrNull() ?: return if (e.state == "unknown") "—" else e.state
-        val v = num(n)
+        val n = e.state.toDoubleOrNull() ?: return if (e.state == "unknown") "—" else momentText(e, now) ?: e.state
+        val v = if (unit == "°C" || unit == "°F" || unit == "%") num(n) else fine(n, unit, e.attrs.str("device_class"))
         return when (unit) {
             "°C", "°F" -> "$v°"
             "" -> v
             "%" -> "$v %"
             else -> "$v $unit"
         }
+    }
+
+    /** Un prix garde ses cents et une petite valeur ses chiffres : 0,04 écrit « 0 », ou 0,078 $/kWh écrit « 0,1 », ne dit plus rien. */
+    private fun fine(v: Double, unit: String, dc: String): String {
+        val money = dc == "monetary" || Cover.currency(unit.substringBefore('/')) != null
+        val small = Math.abs(v) < 1
+        if (!money && !small) return num(v)
+        return unsignedZero(NumberFormat.getNumberInstance(I18n.locale).apply { maximumFractionDigits = if (small) 3 else 2; if (money) minimumFractionDigits = 2 }.format(v))
+    }
+
+    /**
+     * Moment annoncé par un capteur de date (fin de la lessive, prochaine alarme) : « 15:30 » aujourd'hui, « sam. 15:30 » dans la
+     * semaine, « 24 déc. 15:30 » plus loin. Home Assistant l'écrit en temps universel : il est remis à l'heure de la tablette.
+     * Null si l'état ne se lit pas comme une date.
+     */
+    private fun momentText(e: EntityState, now: Long): String? {
+        val day = when (e.attrs.str("device_class")) { "date" -> true; "timestamp" -> false; else -> return null }
+        val at = try {
+            if (day) SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(e.state)
+            else SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).parse(e.state.replace(' ', 'T').replace(Regex("\\.\\d+"), ""))
+        } catch (_: java.text.ParseException) { null } ?: return null
+        val days = HomeExtras.dayIndex(at.time, now)
+        val date = if (I18n.english) "MMM d" else "d MMM"
+        val pattern = if (day) (if (days in 0..6) "EEE $date" else date) else when (days) { 0 -> "HH:mm"; in 1..6 -> "EEE HH:mm"; else -> "$date HH:mm" }
+        return SimpleDateFormat(pattern, I18n.locale).format(at)
     }
 
     private fun binaryText(dc: String, on: Boolean): String = when (dc) {
@@ -153,6 +182,7 @@ object Present {
         "moisture" -> if (on) tr("Fuite détectée") else tr("Sec")
         "smoke" -> if (on) tr("Fumée détectée") else "OK"
         "carbon_monoxide" -> if (on) tr("Monoxyde de carbone détecté") else "OK"
+        "gas" -> if (on) tr("Gaz détecté") else "OK"
         "battery" -> if (on) tr("Batterie faible") else tr("Batterie OK")
         "connectivity" -> if (on) tr("Connecté") else tr("Déconnecté")
         "lock" -> if (on) tr("Déverrouillé") else tr("Verrouillé")
@@ -249,7 +279,7 @@ object Present {
                 "motion" -> R.drawable.ic_walk
                 "occupancy", "presence" -> R.drawable.ic_person
                 "moisture" -> R.drawable.ic_drop
-                "smoke", "carbon_monoxide" -> R.drawable.ic_smoke
+                "smoke", "carbon_monoxide", "gas" -> R.drawable.ic_smoke
                 else -> R.drawable.ic_sensor
             }
             "scene" -> R.drawable.ic_star
@@ -313,7 +343,8 @@ object Present {
         if (s == "unavailable" || s == "unknown") return null
         return when (domain(id)) {
             "light", "switch" -> if (s == "on") tr("Éteindre") else tr("Allumer")
-            "lock" -> if (s == "locked" || s == "locking") tr("Déverrouiller") else tr("Verrouiller")
+            // Une serrure en mouvement n'offre rien : le toucher enverrait l'inverse de ce que dirait le bouton.
+            "lock" -> when (s) { "locking", "unlocking" -> null; "locked" -> tr("Déverrouiller"); else -> tr("Verrouiller") }
             // Une porte de garage se ferme d'ici, mais ne s'ouvre pas d'un bouton dans une liste.
             "cover" -> when (s) { "opening", "closing" -> tr("Arrêter"); "open" -> tr("Fermer"); else -> if (isGate(e)) null else tr("Ouvrir") }
             else -> null
@@ -353,6 +384,15 @@ object Present {
 
     /** Le toucher déverrouillerait-il cette serrure ? (Verrouiller ne demande jamais de confirmation.) */
     fun wouldUnlock(id: String, e: EntityState?) = domain(id) == "lock" && e?.state == "locked"
+
+    /** Le toucher ouvrirait-il cette porte de garage ou ce portail ? (La fermer ou l'arrêter ne demande jamais de confirmation.) */
+    fun wouldOpenGate(id: String, e: EntityState?) = domain(id) == "cover" && e != null && isGate(e) && !e.silent && e.state != "open" && e.state != "opening" && e.state != "closing"
+
+    /**
+     * Dans la fenêtre d'un appareil (appui long), l'ordre d'aller à la position [to] (0 : fermer) ouvrirait-il une porte de garage ou un
+     * portail ? Une porte qui se referme, ou qui ne répond pas, compte aussi : l'ordre l'ouvrirait.
+     */
+    fun opensGate(id: String, e: EntityState?, to: Int = 100) = domain(id) == "cover" && e != null && isGate(e) && to > 0 && e.state != "open" && e.state != "opening"
 
     /** Action d'un simple toucher. Retourne false si aucune action directe. */
     fun tap(ha: HaClient, id: String, e: EntityState?): Boolean {
@@ -418,7 +458,7 @@ object Present {
                 "motion" -> "motion"
                 "occupancy", "presence" -> "presence"
                 "moisture" -> "leak"
-                "smoke", "carbon_monoxide" -> "smoke"
+                "smoke", "carbon_monoxide", "gas" -> "smoke"
                 else -> null
             }
             else -> null
@@ -431,6 +471,32 @@ object Present {
         // Un thermostat est une pastille de sa pièce (qui ouvre sa carte), pas une tuile.
         return d == "climate" || (d == "sensor" || d == "binary_sensor") && chipKind(id, e) != null
     }
+
+    /**
+     * Appareils dont la température n'est pas celle de la pièce. Les mots courts doivent être entiers : sinon « espace » passe pour
+     * un spa, « fournaise » pour un four, et la pièce n'a plus de température.
+     */
+    private val NOT_THE_ROOM = Regex("congel|frigo|refrig|freezer|fridge|piscine|\\b(four|oven|spa)s?\\d*\\b")
+    private val ACCENTS = Regex("\\p{M}")
+
+    /** La mesure que l'entité [e] donne à la pastille [kind] (« temp » ou « hum ») de sa pièce ; null si ce n'en est pas une. */
+    private fun roomValue(kind: String, e: EntityState): Double? {
+        if (e.domain != "sensor" || chipKind(e.id, e) != kind) return null
+        val v = e.state.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+        if (kind != "temp") return v
+        // On ignore les valeurs qui ne peuvent pas être une température ambiante (buse d'imprimante 3D…).
+        val c = if (e.attrs.str("unit_of_measurement") == "°F") (v - 32) / 1.8 else v
+        if (c <= -40 || c >= 45) return null
+        val name = java.text.Normalizer.normalize(e.name.lowercase(), java.text.Normalizer.Form.NFD).replace(ACCENTS, "").replace('_', ' ')
+        return if (NOT_THE_ROOM.containsMatchIn(name)) null else v
+    }
+
+    /**
+     * Le capteur dont la pastille [kind] (« temp » ou « hum ») de la pièce donne la valeur : le premier, dans l'ordre choisi, qui
+     * mesure la pièce. Sa courbe s'ouvre depuis la pastille : les deux doivent parler du même capteur.
+     */
+    fun chipSensor(kind: String, room: Room, states: Map<String, EntityState>): String? =
+        room.entities.firstOrNull { re -> states[re.id]?.let { roomValue(kind, it) } != null }?.id
 
     fun plural(n: Int, one: String, many: String) = if (n == 1) one else "$n $many"
 
@@ -466,11 +532,11 @@ object Present {
 
     /**
      * Un appareil figure-t-il dans la fenêtre ouverte depuis une pastille [kind] de l'accueil ? Ce que la pastille compte :
-     * ce qui est allumé, ouvert ou déverrouillé, et les serrures qui ne répondent pas ; l'inverse si son état normal est
-     * « allumé / ouvert » ([flipped]).
+     * ce qui est allumé, ouvert ou déverrouillé, et les serrures (même absentes de Home Assistant) et détecteurs de fuite qui ne
+     * répondent pas ; l'inverse si son état normal est « allumé / ouvert » ([flipped]).
      */
     fun listed(kind: String, e: EntityState?, flipped: Boolean): Boolean =
-        if (flipped) atRest(kind, e) else active(e) || (kind == "lock" && e != null && (e.silent || e.state == "locking"))
+        if (flipped) atRest(kind, e) else active(e) || (kind == "lock" && (e == null || e.silent || e.state == "locking")) || (kind == "leak" && e != null && e.silent)
 
     /** Types dont l'utilisateur peut choisir l'état normal (voir [chips]). */
     val NORMAL_KINDS = listOf("light", "cover", "door", "window")
@@ -491,8 +557,6 @@ object Present {
      */
     fun chips(room: Room, states: Map<String, EntityState>, normalOn: Set<String> = emptySet(), now: Long = System.currentTimeMillis()): List<Chip> {
         var lightsOff = 0; var doorsClosed = 0; var windowsClosed = 0; var coversClosed = 0; var curtainsClosed = 0
-        var tSum = 0.0; var tN = 0; var tUnit = ""
-        var hSum = 0.0; var hN = 0
         val thermostats = ArrayList<Chip>()
         var lights = 0
         var locks = 0; var unlocked = 0; var jammed = 0; var silent = 0; var settling = 0
@@ -501,33 +565,24 @@ object Present {
         var coversOpen = 0; var curtainsOpen = 0
         var motion = 0; var motionOn = 0
         var presence = 0; var presenceOn = 0
-        var leaks = 0; var leaksOn = 0
-        var smoke = 0; var smokeOn = 0; var coOn = 0
+        var leaks = 0; var leaksOn = 0; var leaksMute = 0
+        var smoke = 0; var smokeOn = 0; var coOn = 0; var gasOn = 0; var smokeMute = 0
         for (re in room.entities) {
-            val e = states[re.id] ?: continue
+            val e = states[re.id]
+            if (e == null) {
+                // Une serrure que Home Assistant ne connaît pas (renommée, supprimée) n'est pas « verrouillée ». Tant qu'aucun état n'est
+                // arrivé, on ne sait rien de personne : on n'alerte pas à chaque démarrage.
+                if (domain(re.id) == "lock" && states.isNotEmpty()) { locks++; silent++ }
+                continue
+            }
             // Une serrure qui ne répond plus compte quand même : on ne sait pas si la porte est verrouillée. Juste après une
             // manœuvre (ou pendant), on lui laisse le temps de confirmer avant de le dire.
             if (HomeCare.unconfirmed(e)) { locks++; if (HomeCare.settling(e, now)) settling++ else silent++; continue }
-            if (e.silent) continue
+            // Un détecteur muet empêche de dire « Aucune fumée » ou « Pas de fuite » pour lui.
+            if (e.silent) { when (chipKind(re.id, e)) { "smoke" -> smokeMute++; "leak" -> leaksMute++ }; continue }
             val dc = e.attrs.str("device_class")
             val on = e.state == "on"
             when (e.domain) {
-                "sensor" -> {
-                    val v = e.state.toDoubleOrNull() ?: continue
-                    when (dc) {
-                        // On ignore les valeurs qui ne peuvent pas être une température ambiante
-                        // (buse d'imprimante 3D, four, etc.).
-                        "temperature" -> {
-                            // Exclut congélateur, frigo, four… qui ne sont pas la température de la pièce.
-                            val n = e.name.lowercase()
-                            if (listOf("congél", "congel", "frigo", "réfrig", "refrig", "freezer", "fridge", "four", "oven", "piscine", "spa").any { it in n }) continue
-                            val c = if (e.attrs.str("unit_of_measurement") == "°F") (v - 32) / 1.8 else v
-                            // Premier capteur de la pièce (ordre choisi par l'utilisateur).
-                            if (c > -40 && c < 45 && tN == 0) { tSum = v; tN = 1; tUnit = e.attrs.str("unit_of_measurement") }
-                        }
-                        "humidity" -> if (hN == 0) { hSum = v; hN = 1 }
-                    }
-                }
                 "climate" -> thermostats.add(Chip(R.drawable.ic_thermostat, climateChip(e), kind = "climate", entity = e.id,
                     iconTint = when (e.attrs.str("hvac_action")) { "heating" -> 0xFFFF7A00.toInt(); "cooling" -> 0xFF4DB8FF.toInt(); else -> null }))
                 "light" -> if (on) lights++ else lightsOff++
@@ -544,12 +599,13 @@ object Present {
                     "moisture" -> { leaks++; if (on) leaksOn++ }
                     "smoke" -> { smoke++; if (on) smokeOn++ }
                     "carbon_monoxide" -> { smoke++; if (on) coOn++ }
+                    "gas" -> { smoke++; if (on) gasOn++ }
                 }
             }
         }
         val out = ArrayList<Chip>()
-        if (tN > 0) out.add(Chip(R.drawable.ic_thermostat, degrees(tSum / tN, tUnit), kind = "temp"))
-        if (hN > 0) out.add(Chip(R.drawable.ic_drop, num(hSum / hN) + " %", kind = "hum"))
+        chipSensor("temp", room, states)?.let { states[it] }?.let { out.add(Chip(R.drawable.ic_thermostat, degrees(it.state.toDouble(), it.attrs.str("unit_of_measurement")), kind = "temp")) }
+        chipSensor("hum", room, states)?.let { states[it] }?.let { out.add(Chip(R.drawable.ic_drop, num(it.state.toDouble()) + " %", kind = "hum")) }
         // Une pastille par thermostat (température actuelle et consigne), après la température et l'humidité qui se suivent.
         out.addAll(thermostats)
         // Lumières, portes et fenêtres : rien à zéro ; sinon en jaune, pour ce qui est allumé ou ouvert.
@@ -584,13 +640,17 @@ object Present {
         if (presence > 0) out.add(
             if (presenceOn > 0) Chip(R.drawable.ic_person, tr("Présence"), 1, "presence") else Chip(R.drawable.ic_person, tr("Personne"), kind = "presence")
         )
-        if (leaks > 0) out.add(
-            if (leaksOn > 0) Chip(R.drawable.ic_drop, tr("Fuite d'eau !"), 2, "leak") else Chip(R.drawable.ic_drop, tr("Pas de fuite"), kind = "leak")
-        )
-        // Détecteurs de fumée (et de monoxyde de carbone) : toujours là, en alerte dès qu'un seul sonne.
-        if (smoke > 0) out.add(when {
+        if (leaks + leaksMute > 0) out.add(when {
+            leaksOn > 0 -> Chip(R.drawable.ic_drop, tr("Fuite d'eau !"), 2, "leak")
+            leaksMute > 0 -> Chip(R.drawable.ic_drop, plural(leaksMute, tr("Détecteur sans réponse"), tr("détecteurs sans réponse")), 1, "leak")
+            else -> Chip(R.drawable.ic_drop, tr("Pas de fuite"), kind = "leak")
+        })
+        // Détecteurs de fumée (de monoxyde de carbone et de gaz) : toujours là, en alerte dès qu'un seul sonne.
+        if (smoke + smokeMute > 0) out.add(when {
             smokeOn > 0 -> Chip(R.drawable.ic_smoke, tr("Fumée détectée !"), 2, "smoke")
             coOn > 0 -> Chip(R.drawable.ic_smoke, tr("Monoxyde de carbone !"), 2, "smoke")
+            gasOn > 0 -> Chip(R.drawable.ic_smoke, tr("Gaz détecté !"), 2, "smoke")
+            smokeMute > 0 -> Chip(R.drawable.ic_smoke, plural(smokeMute, tr("Détecteur sans réponse"), tr("détecteurs sans réponse")), 1, "smoke")
             else -> Chip(R.drawable.ic_smoke, tr("Aucune fumée"), kind = "smoke")
         })
         return out

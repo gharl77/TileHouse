@@ -179,14 +179,15 @@ class App : Application() {
 
     /** Point d'entrée de toutes les notifications (entité notify de HA, page web). */
     fun receiveNotice(raw: String) {
-        if (raw.isBlank()) return
+        // Trop grosse (une image collée dans le message) : refusée entière, un texte coupé ne serait plus du JSON.
+        if (raw.isBlank() || raw.length > NoticeStore.MAX_RAW) return
         val parsed = Notice.parse(raw)
         if (parsed.isClear) {
             notices.clearTag(parsed.tag)
             onNoticeCleared?.invoke(parsed.tag)
             return
         }
-        val n = notices.add(raw)
+        val n = notices.add(NoticeStore.outside(raw))
         onNotice?.invoke(n) ?: run { pendingNotice = n.id }
     }
 

@@ -20,18 +20,29 @@ import android.widget.Spinner
 import android.widget.TextView
 import java.util.Collections
 
+/**
+ * La pièce [edited] telle qu'elle est dans la liste d'aujourd'hui, avec le nom et les appareils qu'on vient de lui donner ;
+ * null si elle a été supprimée. La page web remplace toutes les pièces à chaque enregistrement : celle qu'on éditait n'était plus
+ * dans la liste, et ses changements se perdaient sans un mot.
+ */
+internal fun List<Room>.current(edited: Room): Room? {
+    val now = firstOrNull { it.id == edited.id } ?: return null
+    if (now !== edited) { now.name = edited.name; now.entities.clear(); now.entities.addAll(edited.entities) }
+    return now
+}
+
 /** Choix et ordre des appareils d'une pièce. */
 class RoomEditActivity : Activity() {
     companion object {
         const val EXTRA_ROOM = "room"
-        private val TYPES = listOf(
+        private val TYPES get() = listOf( // relue à chaque fois : la langue peut changer
             tr("Tous les types") to emptySet(),
             tr("Caméras") to setOf("camera"),
             tr("Lumières") to setOf("light"),
             tr("Prises et interrupteurs") to setOf("switch", "input_boolean"),
             tr("Volets et stores") to setOf("cover"),
             tr("Climat et ventilateurs") to setOf("climate", "fan"),
-            "Serrures" to setOf("lock"),
+            tr("Serrures") to setOf("lock"),
             tr("Capteurs") to setOf("sensor", "binary_sensor"),
             tr("Médias") to setOf("media_player"),
             tr("Scènes, scripts, boutons") to setOf("scene", "script", "button", "input_button", "automation"),
@@ -54,9 +65,12 @@ class RoomEditActivity : Activity() {
     private var rows: List<CatalogEntity> = emptyList()
     private var areaFilter: String? = null // null = toutes, "" = sans zone
     private var typeFilter = 0
+    private var touched = false // pièce retouchée ici depuis le dernier enregistrement
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Laissé ouvert, cet écran s'éteignait : une alarme de fumée sonnait alors sur un écran noir.
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val id = intent.getStringExtra(EXTRA_ROOM)
         room = cfg.rooms.firstOrNull { it.id == id } ?: run { finish(); return }
         title = room.name
@@ -108,7 +122,11 @@ class RoomEditActivity : Activity() {
     override fun onPause() {
         super.onPause()
         val n = nameEdit.text.toString().trim()
-        if (n.isNotEmpty()) room.name = n
+        if (n.isNotEmpty() && n != room.name) { room.name = n; touched = true }
+        // Rien de changé ici : rien à enregistrer, surtout pas par-dessus ce que la page web a pu faire entre-temps.
+        if (!touched) return
+        room = cfg.rooms.current(room) ?: return
+        touched = false
         cfg.saveRooms()
         app.ha.setEntities(cfg.allEntityIds())
     }
@@ -127,10 +145,13 @@ class RoomEditActivity : Activity() {
             "" -> 1
             else -> areas.indexOfFirst { it.id == areaFilter }.let { if (it < 0) 0 else it + 2 }
         }
-        if (sel == 0) areaFilter = null
+        // Tant que la liste n'est pas arrivée, la zone de la pièce n'y figure pas encore : on la garde pour l'afficher d'abord ensuite.
+        if (sel == 0 && catalog != null) areaFilter = null
         val areaSpinner: Spinner = spinner(names, sel) { i ->
-            areaFilter = when (i) { 0 -> null; 1 -> ""; else -> areas[i - 2].id }
-            applyFilter()
+            if (catalog != null) {
+                areaFilter = when (i) { 0 -> null; 1 -> ""; else -> areas[i - 2].id }
+                applyFilter()
+            }
         }
         val typeSpinner: Spinner = spinner(TYPES.map { it.first }, typeFilter) { i -> typeFilter = i; applyFilter() }
         areaBox.addView(areaSpinner, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
@@ -162,6 +183,7 @@ class RoomEditActivity : Activity() {
     private fun toggle(e: CatalogEntity) {
         val re = room.find(e.id)
         if (re != null) room.entities.remove(re) else room.entities.add(RoomEntity(e.id))
+        touched = true
         applyFilter()
     }
 
@@ -169,6 +191,7 @@ class RoomEditActivity : Activity() {
         val re = room.find(e.id) ?: run { toast(tr("Ajoutez d'abord l'appareil à la pièce.")); return }
         promptText(tr("Nom affiché"), re.name ?: "", e.name) { n ->
             re.name = n.ifEmpty { null }
+            touched = true
             applyFilter()
         }
     }
@@ -178,6 +201,7 @@ class RoomEditActivity : Activity() {
         val j = i + d
         if (i < 0 || j !in room.entities.indices) return
         Collections.swap(room.entities, i, j)
+        touched = true
         applyFilter()
     }
 
@@ -220,6 +244,7 @@ class RoomEditActivity : Activity() {
         if (to != from) {
             val e = room.entities.removeAt(from)
             room.entities.add(to, e)
+            touched = true
         }
         applyFilter()
     }

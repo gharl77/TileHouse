@@ -17,7 +17,9 @@ class GuardTest {
 
     /** Des adresses qui montrent une machine à l'œil et une autre au réseau : on ne devine pas, on redemande le secret. */
     private val traps = listOf("http://192.168.1.10:8123@ailleurs.example/", "http://ailleurs.example\\@192.168.1.10:8123", "http://ailleurs.example#@192.168.1.10:8123",
-        "http://ailleurs.example?@192.168.1.10", "http:ailleurs.example/://192.168.1.10", "http:\\\\ailleurs.example/x://192.168.1.10", "http://192.168.1.10\\@ailleurs.example", "http://ailleurs.example 192.168.1.10")
+        "http://ailleurs.example?@192.168.1.10", "http:ailleurs.example/://192.168.1.10", "http:\\\\ailleurs.example/x://192.168.1.10", "http://192.168.1.10\\@ailleurs.example", "http://ailleurs.example 192.168.1.10",
+        // L'app n'y reconnaîtrait pas le début et en ajouterait un second : la machine s'appellerait « http ».
+        "HTTP://192.168.1.10:8123", "Https://192.168.1.10")
 
     @Test fun aTrickyAddressIsNotGuessed() {
         for (t in traps) { assertNull(t, Guard.host(t)); assertTrue(t, Guard.moves("http://192.168.1.10:8123", t, saved = true, given = false)) }
@@ -37,6 +39,20 @@ class GuardTest {
         assertFalse(Guard.moves("http://Maison.local", "http://maison.LOCAL:8123", saved = true, given = false))
         // Une adresse déjà enregistrée, même inhabituelle, peut être renvoyée telle quelle par la page.
         assertFalse(Guard.moves("http://moi@maison.local", "http://moi@maison.local/", saved = true, given = false))
+    }
+
+    /** Un clavier met souvent une majuscule au début : l'adresse est remise en forme avant d'être comparée et enregistrée. */
+    @Test fun aCapitalLetterInTheSchemeIsCorrected() {
+        assertEquals("http://192.168.1.10:8123", Guard.scheme(" HTTP://192.168.1.10:8123 ")); assertEquals("https://Maison.local/X", Guard.scheme("Https://Maison.local/X"))
+        for (same in listOf("http://192.168.1.10", "192.168.1.10", "", "httpbin.example")) assertEquals(same, Guard.scheme(same))
+        assertFalse(Guard.moves("http://192.168.1.10:8123", Guard.scheme("HTTP://192.168.1.10:8123/x"), saved = true, given = false))
+        assertEquals("http", "http://HTTP://192.168.1.10".toHttpUrlOrNull()?.host)
+    }
+
+    @Test fun aSecretProtectedByHttpsDoesNotGoBackToPlainText() {
+        for (to in listOf("http://maison.local:8123", "maison.local", "HTTP://maison.local")) assertTrue(to, Guard.moves("https://maison.local", to, saved = true, given = false))
+        assertFalse(Guard.moves("https://maison.local", "https://maison.local:8443", saved = true, given = false))
+        assertFalse(Guard.moves("https://maison.local", "http://maison.local", saved = true, given = true))
     }
 
     @Test fun anAlarmIsNotStoppedByASilentDetector() {

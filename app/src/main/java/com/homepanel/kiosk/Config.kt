@@ -38,14 +38,15 @@ class ConfigStore(ctx: Context) {
 
     var url: String
         get() = p.getString("url", "") ?: ""
-        set(v) = p.edit().putString("url", v).apply()
+        set(v) = p.edit().putString("url", Guard.scheme(v)).apply()
     // Secrets : chiffrés au repos (Android Keystore), gardés déchiffrés en mémoire.
     private val secretCache = HashMap<String, String>()
+    /** Un échec n'est pas gardé en mémoire : la clé d'Android peut manquer un instant, la lecture suivante réessaie. */
     private fun secret(k: String): String = synchronized(secretCache) {
-        secretCache.getOrPut(k) { SecretBox.decrypt(p.getString(k, "") ?: "") }
+        secretCache[k] ?: SecretBox.decrypt(p.getString(k, "") ?: "")?.also { secretCache[k] = it } ?: ""
     }
-    /** Ce secret est-il enregistré ? Même en démo, où il ne sert pas. */
-    fun hasSecret(k: String) = secret(k).isNotEmpty()
+    /** Ce secret est-il enregistré ? Même en démo, où il ne sert pas, et même s'il est illisible pour le moment. */
+    fun hasSecret(k: String) = !p.getString(k, "").isNullOrEmpty()
     private fun setSecret(k: String, v: String) {
         synchronized(secretCache) { secretCache[k] = v }
         p.edit().putString(k, SecretBox.encrypt(v)).apply()
@@ -53,10 +54,12 @@ class ConfigStore(ctx: Context) {
 
     /** Chiffre les secrets encore stockés en clair (versions précédentes de l'app). */
     fun migrateSecrets() {
-        for (k in listOf("token", "pin", "mqttPass")) {
+        for (k in listOf("token", "pin", "mqttPass", "immichKey", "musicToken", "tmdbKey", "youtubeKey")) {
             val raw = p.getString(k, "") ?: ""
             if (raw.isNotEmpty() && !SecretBox.isEncrypted(raw)) setSecret(k, raw)
         }
+        // Sans le jeton, l'app se croirait non configurée jusqu'au prochain démarrage : on laisse une seconde à la clé d'Android.
+        repeat(5) { if (hasSecret("token") && token.isEmpty()) Thread.sleep(200) }
     }
 
     var token: String
@@ -65,6 +68,14 @@ class ConfigStore(ctx: Context) {
     var pin: String
         get() = secret("pin")
         set(v) = setSecret("pin", v)
+    /** Un code est enregistré, mais la clé d'Android ne répond pas : la page web reste fermée, au lieu de s'ouvrir à tous. */
+    val pinUnreadable get() = pin.isEmpty() && hasSecret("pin")
+    /**
+     * Écrit un réglage dont la démo montre un exemple. En démo, rien n'est écrit : la page renvoie des listes entières, et l'exemple
+     * aurait remplacé la vraie valeur.
+     */
+    private fun real(k: String, v: String) { if (!demo) p.edit().putString(k, v).apply() }
+    private fun real(k: String, v: Int) { if (!demo) p.edit().putInt(k, v).apply() }
     /**
      * Fond d'écran : un dégradé ([Wallpapers.keys]) ou "photo" (photo personnelle, [PhotoWallpaper]).
      * Il n'est affiché que s'il n'y a pas de thème : c'est l'un ou l'autre (voir [chooseTheme] et [chooseWallpaper]).
@@ -274,14 +285,14 @@ class ConfigStore(ctx: Context) {
     var leakAlarm: Boolean
         get() = p.getBoolean("leakAlarm", true)
         set(v) = p.edit().putBoolean("leakAlarm", v).apply()
-    /** Demander une confirmation avant de déverrouiller une serrure (verrouiller reste immédiat). */
+    /** Demander une confirmation avant de déverrouiller une serrure ou d'ouvrir une porte de garage ou un portail (verrouiller et fermer restent immédiats). */
     var confirmUnlock: Boolean
         get() = p.getBoolean("confirmUnlock", true)
         set(v) = p.edit().putBoolean("confirmUnlock", v).apply()
     /** Calendrier des anniversaires : "" = automatique (le calendrier de l'agenda qui en porte le nom), "none" = aucun. */
     var birthdayCalendar: String
         get() = p.getString("birthdayCalendar", "") ?: ""
-        set(v) = p.edit().putString("birthdayCalendar", v).apply()
+        set(v) = real("birthdayCalendar", v)
     /** Raccourci qui ouvre le résumé du soir : "" = automatique (« Bonne nuit »), "none" = aucun, sinon l'entité. */
     /** Séquence de lancement plein écran après une scène ou un script (voir [Launch]). */
     var launchSequence: Boolean
@@ -290,46 +301,46 @@ class ConfigStore(ctx: Context) {
     /** Raccourcis qui n'ont pas de séquence de lancement (par défaut, tous en ont une quand elle est activée). */
     var launchSkip: List<String>
         get() = if (demo) emptyList() else csv("launchSkip")
-        set(v) = p.edit().putString("launchSkip", v.distinct().joinToString(",")).apply()
+        set(v) = real("launchSkip", v.distinct().joinToString(","))
     /**
      * Vérification après un raccourci (fenêtre de ce qui reste allumé, ouvert ou déverrouillé) : raccourcis où elle est
      * activée à la main, et ceux où elle est coupée à la main. Pour les autres, voir [HomeCare.checkAfter].
      */
     var summaryOn: List<String>
         get() = if (demo) emptyList() else csv("summaryOn")
-        set(v) = p.edit().putString("summaryOn", v.distinct().joinToString(",")).apply()
+        set(v) = real("summaryOn", v.distinct().joinToString(","))
     var summaryOff: List<String>
         get() = if (demo) emptyList() else csv("summaryOff")
-        set(v) = p.edit().putString("summaryOff", v.distinct().joinToString(",")).apply()
+        set(v) = real("summaryOff", v.distinct().joinToString(","))
     /** La vérification suit-elle le raccourci [id], nommé [name] ? */
     fun checksAfter(id: String, name: String) = HomeCare.checkAfter(summaryOn, summaryOff, nightShortcut, departShortcut, id, name)
     /** Ancien réglage (2026.11.14), encore lu : raccourci suivi de la liste « Avant de partir » (ce qui reste allumé, ouvert ou déverrouillé) ; "" = aucun. */
     var departShortcut: String
         get() = if (demo) "" else p.getString("departShortcut", "") ?: ""
-        set(v) = p.edit().putString("departShortcut", v).apply()
+        set(v) = real("departShortcut", v)
     /** Seuil du cadran de puissance pendant une pointe, en dixièmes de kW (50 = 5 kW) ; 0 = pas de zone rouge. */
     var peakPowerLimit: Int
         get() = p.getInt("peakPowerLimit", 50)
         set(v) = p.edit().putInt("peakPowerLimit", v.coerceIn(0, 100)).apply()
     var nightShortcut: String
         get() = if (demo) "" else p.getString("nightShortcut", "") ?: ""
-        set(v) = p.edit().putString("nightShortcut", v).apply()
+        set(v) = real("nightShortcut", v)
     /** Appareils suivis (voir [Trackers]) : [{name, icon, entity, progress, remaining, title, image, room, notify}]. */
     var trackers: JSONArray
         get() = if (demo) Demo.trackers() else json("trackers")
-        set(v) = p.edit().putString("trackers", v.toString()).apply()
+        set(v) = real("trackers", v.toString())
     /** Caméra du radar météo : "" = automatique (la caméra de Home Assistant qui s'appelle « radar »), "none" = aucune. */
     var radarCamera: String
         get() = p.getString("radarCamera", "") ?: ""
-        set(v) = p.edit().putString("radarCamera", v).apply()
+        set(v) = real("radarCamera", v)
     /** Pastille d'entretien des aspirateurs (filtre, brosses… en fin de vie) : seuil en %, 0 = pas de pastille. */
     var maintenanceLow: Int
         get() = if (demo) 10 else p.getInt("maintenanceLow", 10)
-        set(v) = p.edit().putInt("maintenanceLow", v.coerceIn(0, 50)).apply()
+        set(v) = real("maintenanceLow", v.coerceIn(0, 50))
     /** Pastille « piles faibles » de l'accueil : seuil en % (0 = pas de pastille). */
     var batteryLow: Int
         get() = if (demo) 15 else p.getInt("batteryLow", 15)
-        set(v) = p.edit().putInt("batteryLow", v.coerceIn(0, 50)).apply()
+        set(v) = real("batteryLow", v.coerceIn(0, 50))
     /** Pastille « appareils hors ligne » de l'accueil (appareils des pièces que Home Assistant ne joint plus). */
     var offlineChip: Boolean
         get() = p.getBoolean("offlineChip", true)
@@ -337,11 +348,11 @@ class ConfigStore(ctx: Context) {
     /** Capteurs de présence ou de mouvement (Home Assistant) qui sortent la tablette de veille quand on approche. */
     var wakeSensors: List<String>
         get() = if (demo) emptyList() else csv("wakeSensors")
-        set(v) = p.edit().putString("wakeSensors", v.distinct().joinToString(",")).apply()
+        set(v) = real("wakeSensors", v.distinct().joinToString(","))
     /** Lumières de la pièce où est la tablette : toutes éteintes, l'écran passe à [darkBrightness]. Vide = pas d'ajustement. */
     var ambientLights: List<String>
         get() = if (demo) emptyList() else csv("ambientLights")
-        set(v) = p.edit().putString("ambientLights", v.distinct().joinToString(",")).apply()
+        set(v) = real("ambientLights", v.distinct().joinToString(","))
     var darkBrightness: Int
         get() = p.getInt("darkBrightness", 20)
         set(v) = p.edit().putInt("darkBrightness", v.coerceIn(1, 100)).apply()
@@ -353,22 +364,22 @@ class ConfigStore(ctx: Context) {
     /** Calendriers des collectes (vide = pas de pastille). */
     var recycleCalendar: String
         get() = if (demo) "calendar.collection" else p.getString("recycleCalendar", "") ?: ""
-        set(v) = p.edit().putString("recycleCalendar", v).apply()
+        set(v) = real("recycleCalendar", v)
     /** Mots clés cherchés dans le titre des événements (sans tenir compte des majuscules ni des accents). */
     var recycleKeyword: String
         get() = if (demo) "recycl" else p.getString("recycleKeyword", "recycl") ?: "recycl"
-        set(v) = p.edit().putString("recycleKeyword", v.trim()).apply()
+        set(v) = real("recycleKeyword", v.trim())
     var wasteKeyword: String
         get() = if (demo) (if (I18n.english) "garbage" else "ordure") else p.getString("wasteKeyword", "ordure") ?: "ordure"
-        set(v) = p.edit().putString("wasteKeyword", v.trim()).apply()
+        set(v) = real("wasteKeyword", v.trim())
     var wasteCalendar: String
         get() = if (demo) "calendar.collection" else p.getString("wasteCalendar", "") ?: ""
-        set(v) = p.edit().putString("wasteCalendar", v).apply()
+        set(v) = real("wasteCalendar", v)
 
     /** Serveur Immich du cadre photo (ex. http://192.168.1.20:2283) et clé API (chiffrée). */
     var immichUrl: String
         get() = p.getString("immichUrl", "") ?: ""
-        set(v) = p.edit().putString("immichUrl", v.trim().trimEnd('/')).apply()
+        set(v) = p.edit().putString("immichUrl", Guard.scheme(v).trimEnd('/')).apply()
     var immichKey: String
         get() = secret("immichKey")
         set(v) = setSecret("immichKey", v.trim())
@@ -376,37 +387,41 @@ class ConfigStore(ctx: Context) {
     // ------------------------------------------------------------ accueil : infos et raccourcis
 
     /** Calendrier des pointes d'électricité (Hydro-Québec), vide = pas de pastille. */
+    /** Bande dessinée : capteur qui donne le prix de la couverture (un coût, par exemple la facture moyenne par jour) ; vide : « 0,00 $ ». */
+    var coverPrice: String
+        get() = if (demo) "sensor.daily_cost" else p.getString("coverPrice", "") ?: ""
+        set(v) = real("coverPrice", v)
     var peakCalendar: String
         get() = if (demo) "calendar.peaks" else p.getString("peakCalendar", "") ?: ""
-        set(v) = p.edit().putString("peakCalendar", v).apply()
+        set(v) = real("peakCalendar", v)
     /** Rappel (notification) avant le début d'une pointe, en minutes ; 0 = aucun. */
     var peakReminder: Int
         get() = if (demo) 0 else p.getInt("peakReminder", 60)
-        set(v) = p.edit().putInt("peakReminder", v.coerceIn(0, 720)).apply()
+        set(v) = real("peakReminder", v.coerceIn(0, 720))
     /** Capteurs d'alertes météo (nombre d'alertes en vigueur), ex. Environnement Canada. */
     var weatherAlerts: List<String>
         get() = if (demo) listOf("sensor.weather_advisories") else csv("weatherAlerts")
-        set(v) = p.edit().putString("weatherAlerts", v.joinToString(",")).apply()
+        set(v) = real("weatherAlerts", v.joinToString(","))
     /** Raccourcis de l'accueil : scripts, scènes, boutons. */
     var shortcuts: List<String>
         get() = if (demo) listOf("scene.movie_night", "script.goodnight") else csv("shortcuts")
-        set(v) = p.edit().putString("shortcuts", v.joinToString(",")).apply()
+        set(v) = real("shortcuts", v.joinToString(","))
     /** Pastilles personnalisées : [{entity, states:[..], text, color}] (JSON). */
     /** Pièce choisie pour un raccourci : entité → "" (automatique), "home" (accueil) ou identifiant de pièce. */
     var shortcutRooms: JSONObject
         get() = if (demo) JSONObject() else jsonObj("shortcutRooms")
-        set(v) = p.edit().putString("shortcutRooms", v.toString()).apply()
+        set(v) = real("shortcutRooms", v.toString())
     /** Zone Home Assistant de chaque raccourci (entité → zone), relue à chaque connexion. */
     var shortcutAreas: JSONObject
         get() = if (demo) JSONObject().put("scene.movie_night", "living_room") else jsonObj("shortcutAreas")
-        set(v) = p.edit().putString("shortcutAreas", v.toString()).apply()
+        set(v) = real("shortcutAreas", v.toString())
     /**
      * Photo de chaque présence de la couverture en bande dessinée : identifiant de la présence → « person.x » (sa photo dans
      * Home Assistant) ou « upload » (image envoyée depuis la page web, gardée sur la tablette).
      */
     var personPhotos: JSONObject
         get() = if (demo) JSONObject() else jsonObj("personPhotos")
-        set(v) = p.edit().putString("personPhotos", v.toString()).apply()
+        set(v) = real("personPhotos", v.toString())
     private val objCache = HashMap<String, Pair<String, JSONObject>>()
     private fun jsonObj(k: String): JSONObject {
         val raw = p.getString(k, "{}") ?: "{}"
@@ -417,11 +432,11 @@ class ConfigStore(ctx: Context) {
     }
     var customChips: JSONArray
         get() = if (demo) JSONArray().put(JSONObject().put("entity", "input_select.washer").put("states", JSONArray().put(if (I18n.english) "To empty" else "À vider")).put("text", if (I18n.english) "🧺 Washer to empty" else "🧺 Laveuse à vider").put("color", "orange")) else json("customChips")
-        set(v) = p.edit().putString("customChips", v.toString()).apply()
+        set(v) = real("customChips", v.toString())
     /** Listes d'épicerie et de tâches affichées (entités todo.* de Home Assistant). */
     var todoLists: List<String>
         get() = if (demo) listOf("todo.groceries", "todo.chores") else csv("todoLists")
-        set(v) = p.edit().putString("todoLists", v.joinToString(",")).apply()
+        set(v) = real("todoLists", v.joinToString(","))
     /** Capteurs d'électricité (puissance, énergie) : le premier fait la pastille de l'accueil, tous sont dans la fenêtre Énergie. */
     /** Enceintes de Music Assistant proposées dans la fenêtre Musique (vide = pas d'icône). */
     /**
@@ -430,61 +445,61 @@ class ConfigStore(ctx: Context) {
      */
     var hiddenSections: List<String>
         get() = if (demo) emptyList() else csv("hiddenSections")
-        set(v) = p.edit().putString("hiddenSections", v.filter { it in SECTIONS }.distinct().joinToString(",")).apply()
+        set(v) = real("hiddenSections", v.filter { it in SECTIONS }.distinct().joinToString(","))
     fun shows(section: String) = section !in hiddenSections
 
     /** Accueil en navigation latérale : appareils favoris (tuiles) et caméras (vignettes), choisis parmi ceux des pièces. */
     var homeFavorites: List<String>
         get() = if (demo) listOf("light.living_room_ceiling", "light.kitchen_ceiling", "lock.front_door", "cover.living_room_blinds", "light.bedside_right") else csv("homeFavorites")
-        set(v) = p.edit().putString("homeFavorites", v.distinct().joinToString(",")).apply()
+        set(v) = real("homeFavorites", v.distinct().joinToString(","))
     /** Aperçus des outils décochés sur l'accueil : "lists", "timers", "scores". */
     var previewsOff: List<String>
         get() = if (demo) emptyList() else csv("previewsOff")
-        set(v) = p.edit().putString("previewsOff", v.filter { it in PREVIEWS }.distinct().joinToString(",")).apply()
+        set(v) = real("previewsOff", v.filter { it in PREVIEWS }.distinct().joinToString(","))
     fun previews(kind: String) = kind !in previewsOff
 
     var homeCameras: List<String>
         get() = if (demo) listOf("camera.front_door", "camera.driveway") else csv("homeCameras")
-        set(v) = p.edit().putString("homeCameras", v.filter { it.startsWith("camera.") }.distinct().joinToString(",")).apply()
+        set(v) = real("homeCameras", v.filter { it.startsWith("camera.") }.distinct().joinToString(","))
 
     var musicPlayers: List<String>
         get() = if (demo) listOf("media_player.living_room_speaker", "media_player.kids_speaker") else csv("musicPlayers")
-        set(v) = p.edit().putString("musicPlayers", v.joinToString(",")).apply()
+        set(v) = real("musicPlayers", v.joinToString(","))
 
     /** Serveur Music Assistant (vide = la machine de Home Assistant, port 8095) et son jeton, pour la file de lecture. */
     var musicUrl: String
         get() = p.getString("musicUrl", "") ?: ""
-        set(v) = p.edit().putString("musicUrl", v.trim().trimEnd('/')).apply()
+        set(v) = p.edit().putString("musicUrl", Guard.scheme(v).trimEnd('/')).apply()
     var musicToken: String
         get() = if (demo) "" else secret("musicToken")
-        set(v) = setSecret("musicToken", v.trim())
+        set(v) { if (!demo) setSecret("musicToken", v.trim()) }
 
     var energySensors: List<String>
         get() = if (demo) listOf("sensor.home_power", "sensor.energy_today") else csv("energySensors")
-        set(v) = p.edit().putString("energySensors", v.joinToString(",")).apply()
+        set(v) = real("energySensors", v.joinToString(","))
     /** Lumières, serrures, portes et fenêtres qui ne comptent pas dans les pastilles de l'accueil (les autres comptent). */
     var summaryHidden: List<String>
         get() = if (demo) emptyList() else csv("summaryHidden")
-        set(v) = p.edit().putString("summaryHidden", v.joinToString(",")).apply()
+        set(v) = real("summaryHidden", v.joinToString(","))
     /** Appareils décochés d'office (voir [Choices]) que l'utilisateur a recochés. */
     var summaryShown: List<String>
         get() = if (demo) emptyList() else csv("summaryShown")
-        set(v) = p.edit().putString("summaryShown", v.joinToString(",")).apply()
+        set(v) = real("summaryShown", v.joinToString(","))
     var nowPlayingShown: List<String>
         get() = if (demo) emptyList() else csv("nowPlayingShown")
-        set(v) = p.edit().putString("nowPlayingShown", v.joinToString(",")).apply()
+        set(v) = real("nowPlayingShown", v.joinToString(","))
     /** Lecteurs qui ne font pas de carte « En lecture » (les autres lecteurs des pièces en font une). */
     var nowPlayingHidden: List<String>
         get() = if (demo) emptyList() else csv("nowPlayingHidden")
-        set(v) = p.edit().putString("nowPlayingHidden", v.joinToString(",")).apply()
+        set(v) = real("nowPlayingHidden", v.joinToString(","))
     /** Capteurs TeamTracker des équipes suivies (pointage dans le bandeau et sur l'écran de veille). */
     var sportSensors: List<String>
         get() = if (demo) listOf(Demo.GAME) else csv("sportSensors")
-        set(v) = p.edit().putString("sportSensors", v.joinToString(",")).apply()
+        set(v) = real("sportSensors", v.joinToString(","))
     /** Chaînes de télé (Télé Fibe) : {code: {name, number}}, le numéro et le nom que l'abonné veut voir. */
     var fibeChannels: String
         get() = if (demo) "{}" else p.getString("fibeChannels", "{}") ?: "{}"
-        set(v) = p.edit().putString("fibeChannels", v).apply()
+        set(v) = real("fibeChannels", v)
     /** Vignette de ce qui joue dans le bandeau du haut. */
     var nowPlayingHeader: Boolean
         get() = p.getBoolean("nowPlayingHeader", true)
@@ -495,10 +510,10 @@ class ConfigStore(ctx: Context) {
         set(v) = p.edit().putBoolean("posterSearch", v).apply()
     var tmdbKey: String
         get() = if (demo) "" else secret("tmdbKey")
-        set(v) = setSecret("tmdbKey", v.trim())
+        set(v) { if (!demo) setSecret("tmdbKey", v.trim()) }
     var youtubeKey: String
         get() = if (demo) "" else secret("youtubeKey")
-        set(v) = setSecret("youtubeKey", v.trim())
+        set(v) { if (!demo) setSecret("youtubeKey", v.trim()) }
     /** Carte « En lecture » en haut d'une pièce quand un de ses haut-parleurs ou sa télé joue. */
     var showNowPlaying: Boolean
         get() = p.getBoolean("showNowPlaying", true)
@@ -506,17 +521,17 @@ class ConfigStore(ctx: Context) {
     /** Minuteries favorites : [{name, minutes}] (JSON), réglées sur la page web. */
     var timerPresets: JSONArray
         get() = if (demo) JSONArray().put(JSONObject().put("name", if (I18n.english) "Pasta" else "Pâtes").put("minutes", 10)).put(JSONObject().put("name", if (I18n.english) "Eggs" else "Œufs").put("minutes", 7)).put(JSONObject().put("name", if (I18n.english) "Tea" else "Thé").put("minutes", 4)) else json("timerPresets")
-        set(v) = p.edit().putString("timerPresets", v.toString()).apply()
+        set(v) = real("timerPresets", v.toString())
     /** Ce matin : sources [{type:"rss", title, url, count} ou {entity, attribute, title}] (JSON) et plage horaire (minutes). */
     var morningSources: JSONArray
         get() = if (demo) JSONArray().put(JSONObject().put("entity", "sensor.morning_summary").put("attribute", "weather").put("title", if (I18n.english) "Weather" else "Météo")).put(JSONObject().put("entity", "sensor.morning_summary").put("attribute", "commute").put("title", if (I18n.english) "Commute" else "Trajet")).put(JSONObject().put("type", "rss").put("url", "demo:news").put("count", 6).put("title", if (I18n.english) "Local news" else "Nouvelles locales")) else json("morningSources")
-        set(v) = p.edit().putString("morningSources", v.toString()).apply()
+        set(v) = real("morningSources", v.toString())
     var morningStart: Int
         get() = if (demo) 0 else p.getInt("morningStart", 5 * 60)
-        set(v) = p.edit().putInt("morningStart", v.coerceIn(0, 1439)).apply()
+        set(v) = real("morningStart", v.coerceIn(0, 1439))
     var morningEnd: Int
         get() = if (demo) 1439 else p.getInt("morningEnd", 10 * 60)
-        set(v) = p.edit().putInt("morningEnd", v.coerceIn(0, 1439)).apply()
+        set(v) = real("morningEnd", v.coerceIn(0, 1439))
     fun isMorningNow(): Boolean {
         val c = java.util.Calendar.getInstance()
         val m = c.get(java.util.Calendar.HOUR_OF_DAY) * 60 + c.get(java.util.Calendar.MINUTE)
@@ -554,7 +569,8 @@ class ConfigStore(ctx: Context) {
     // --- Mode démo : maison fictive en mémoire, la vraie configuration n'est jamais modifiée.
     var demo: Boolean
         get() = p.getBoolean("demo", false)
-        set(v) { p.edit().putBoolean("demo", v).apply(); resetDemo() }
+        // Les pièces changent de maison : une page ouverte avant ne doit pas enregistrer celles de l'autre par-dessus.
+        set(v) { p.edit().putBoolean("demo", v).apply(); resetDemo(); roomsRev++ }
     private var demoRooms: MutableList<Room>? = null
     private var demoFloors: List<Floor>? = null
     private var demoWeather = Demo.WEATHER
@@ -740,7 +756,7 @@ class ConfigStore(ctx: Context) {
             .put("home", JSONObject()
                 .put("weather", weatherEntity).put("calendars", JSONArray(calendars))
                 .put("persons", JSONArray(persons)).put("personPhotos", personPhotos).put("recycleCalendar", recycleCalendar).put("wasteCalendar", wasteCalendar)
-                .put("peakCalendar", peakCalendar).put("peakReminder", peakReminder).put("weatherAlerts", JSONArray(weatherAlerts))
+                .put("peakCalendar", peakCalendar).put("coverPrice", coverPrice).put("peakReminder", peakReminder).put("weatherAlerts", JSONArray(weatherAlerts))
                 .put("shortcuts", JSONArray(shortcuts)).put("shortcutRooms", shortcutRooms).put("customChips", customChips).put("morningSources", morningSources).put("timerPresets", timerPresets).put("todoLists", JSONArray(todoLists)).put("showNowPlaying", showNowPlaying).put("nowPlayingHidden", JSONArray(nowPlayingHidden)).put("nowPlayingShown", JSONArray(nowPlayingShown))
                 .put("summaryHidden", JSONArray(summaryHidden)).put("summaryShown", JSONArray(summaryShown)).put("energySensors", JSONArray(energySensors)).put("musicPlayers", JSONArray(musicPlayers)).put("hiddenSections", JSONArray(hiddenSections)).put("homeFavorites", JSONArray(homeFavorites)).put("homeCameras", JSONArray(homeCameras)).put("previewsOff", JSONArray(previewsOff)).put("sportSensors", JSONArray(sportSensors))
                 .put("morningStart", morningStart).put("morningEnd", morningEnd)
@@ -762,18 +778,20 @@ class ConfigStore(ctx: Context) {
     fun importJson(o: JSONObject, trusted: Boolean = true) {
         val empty = listOf("token", "mqttPass", "immichKey", "musicToken").none { hasSecret(it) }
         require(o.optString("format") == "homepanel-config") { "Ce fichier n'est pas une sauvegarde de l'app." }
+        // Les pièces sont relues maintenant : un fichier abîmé est refusé ici, avant que le moindre secret soit effacé.
+        val newRooms = o.optJSONArray("rooms")?.let { parseRooms(it) }
         // D'abord les secrets qui partiraient ailleurs, ensuite seulement les adresses : jamais l'ancien avec la nouvelle.
         if (!trusted) {
             val d = o.optJSONObject("display"); val given = o.optJSONObject("secrets")
-            val newUrl = o.optJSONObject("connection")?.str("url").orEmpty().ifEmpty { url }
+            val newUrl = Guard.scheme(o.optJSONObject("connection")?.str("url").orEmpty()).ifEmpty { url }
             if (Guard.moves(url, newUrl, saved = true, given = false)) keepAddresses()
             fun forget(k: String, from: String, to: String) { if (Guard.moves(from, to, hasSecret(k), given?.str(k).orEmpty().isNotEmpty())) setSecret(k, "") }
             forget("token", url, newUrl)
             forget("mqttPass", mqttHost, o.optJSONObject("mqtt")?.str("host").orEmpty())
-            forget("immichKey", immichUrl, d?.str("immichUrl").orEmpty())
-            forget("musicToken", Music.serverUrl(musicUrl, url), Music.serverUrl(if (d != null && d.has("musicUrl")) d.str("musicUrl") else musicUrl, newUrl))
+            forget("immichKey", immichUrl, Guard.scheme(d?.str("immichUrl").orEmpty()))
+            forget("musicToken", Music.serverUrl(musicUrl, url), Music.serverUrl(if (d != null && d.has("musicUrl")) Guard.scheme(d.str("musicUrl")) else musicUrl, newUrl))
         }
-        o.optJSONArray("rooms")?.let { val r = parseRooms(it); rooms.clear(); rooms.addAll(r); saveRooms() }
+        newRooms?.let { rooms.clear(); rooms.addAll(it); saveRooms() }
         o.optJSONObject("display")?.let { d ->
             if (d.has("theme")) theme = d.str("theme")
             if (d.has("skin")) skin = d.str("skin")
@@ -853,6 +871,7 @@ class ConfigStore(ctx: Context) {
             if (h.has("recycleKeyword")) recycleKeyword = h.str("recycleKeyword")
             if (h.has("wasteKeyword")) wasteKeyword = h.str("wasteKeyword")
             if (h.has("peakCalendar")) peakCalendar = h.str("peakCalendar")
+            if (h.has("coverPrice")) coverPrice = h.str("coverPrice")
             if (h.has("peakReminder")) peakReminder = h.optInt("peakReminder", 60)
             h.optJSONArray("weatherAlerts")?.let { a -> weatherAlerts = (0 until a.length()).map { a.getString(it) } }
             h.optJSONArray("shortcuts")?.let { a -> shortcuts = (0 until a.length()).map { a.getString(it) } }
@@ -913,6 +932,7 @@ class ConfigStore(ctx: Context) {
         s.addAll(shortcuts)
         s.addAll(todoLists)
         s.addAll(energySensors)
+        if (coverPrice.isNotEmpty()) s.add(coverPrice)
         s.addAll(musicPlayers)
         s.addAll(sportSensors)
         for (t in Trackers.parse(trackers)) s.addAll(t.ids)

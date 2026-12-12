@@ -174,12 +174,20 @@ class MusicButton(ctx: Context) : ImageView(ctx) {
     }
 }
 
+/**
+ * Largeur qu'une image en mémoire peut remplir sans être relue : toutes si elle a été lue entière ([sample] 1 : la redemander plus grande
+ * ne donnerait rien de mieux), sinon la largeur [asked] demandée, ou la sienne si elle est plus grande.
+ */
+internal fun coverFits(sample: Int, asked: Int, width: Int): Int = if (sample <= 1) Int.MAX_VALUE else maxOf(asked, width)
+
 /** Images des pochettes : adresses complètes (fournisseurs de musique) ou chemins de Home Assistant. Petit cache en mémoire. */
 internal object Covers {
     private val http = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
     private val main = Handler(Looper.getMainLooper())
-    private val cache = object : LruCache<String, Bitmap>(6 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    /** Une image et la largeur qu'elle peut remplir (voir [coverFits]). */
+    private class Kept(val bmp: Bitmap, val fits: Int)
+    private val cache = object : LruCache<String, Kept>(6 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Kept) = value.bmp.byteCount
     }
 
     /** Comme [text], avec le code HTTP (0 si le site est injoignable) : sert à tester une clé. */
@@ -189,7 +197,7 @@ internal object Covers {
             override fun onFailure(call: Call, e: IOException) { main.post { cb(null, 0) } }
             override fun onResponse(call: Call, response: Response) {
                 val code = response.code
-                val t = try { response.use { it.body?.string() } } catch (_: Exception) { null }
+                val t = response.textOrNull()
                 main.post { cb(t, code) }
             }
         })
@@ -206,20 +214,32 @@ internal object Covers {
         http.newCall(req).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) { main.post { cb(null) } }
             override fun onResponse(call: Call, response: Response) {
-                val t = try { response.use { if (it.isSuccessful) it.body?.string() else null } } catch (_: Exception) { null }
+                val t = response.textOrNull()
                 main.post { cb(t) }
             }
         })
     }
 
-    private val logos = HashMap<String, Bitmap>()
+    private val logos = object : LruCache<String, Bitmap>(4 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+    /** Plus grand côté utile d'un logo à l'écran, en pixels. */
+    private const val LOGO = 230
 
     /** Logo avec sa transparence (équipe, ligue), gardé en mémoire. */
     fun logo(url: String, cb: (Bitmap?) -> Unit) {
         if (url.isEmpty()) { cb(null); return }
-        logos[url]?.let { cb(it); return }
-        loadRaw(url) { bmp -> if (bmp != null) { if (logos.size > 40) logos.clear(); logos[url] = bmp }; cb(bmp) }
+        logos.get(url)?.let { cb(it); return }
+        loadRaw(url) { bmp -> if (bmp != null) logos.put(url, bmp); cb(bmp) }
     }
+
+    /** Image réduite pour [width] pixels de large, et de combien (1 : entière). Null si elle est illisible. */
+    private fun decode(bytes: ByteArray, width: Int, config: Bitmap.Config): Pair<Bitmap, Int>? = try {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+        val s = sampleSize(o.outWidth, o.outHeight, width)
+        if (s == 0) null else BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = s; inPreferredConfig = config })?.let { it to s }
+    } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }
 
     /** Image avec sa transparence (logo), sans passer par le cache. */
     private fun loadRaw(url: String, cb: (Bitmap?) -> Unit) {
@@ -227,7 +247,7 @@ internal object Covers {
         http.newCall(req).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) { main.post { cb(null) } }
             override fun onResponse(call: Call, response: Response) {
-                val bmp = try { response.use { r -> (if (r.isSuccessful) r.body?.bytes() else null)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } } } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }
+                val bmp = response.bytesOrNull()?.let { decode(it, LOGO, Bitmap.Config.ARGB_8888) }?.first
                 main.post { cb(bmp) }
             }
         })
@@ -237,7 +257,7 @@ internal object Covers {
     private fun plate(url: String): Bitmap? {
         val name = Channels.plateName(url).trim()
         if (name.isEmpty()) return null
-        cache.get("plate:$name")?.let { return it }
+        cache.get("plate:$name")?.let { return it.bmp }
         val w = 600; val h = 400
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = android.graphics.Canvas(out)
@@ -252,19 +272,20 @@ internal object Covers {
         val step = paint.textSize * 1.12f
         val first = h / 2f - (paint.ascent() + paint.descent()) / 2f - step * (lines.size - 1) / 2f
         lines.forEachIndexed { i, l -> c.drawText(l, w / 2f, first + i * step, paint) }
-        cache.put("plate:$name", out)
+        cache.put("plate:$name", Kept(out, Int.MAX_VALUE))
         return out
     }
 
     fun load(url: String, size: Int, cb: (Bitmap?) -> Unit) {
         if (url.isEmpty()) { cb(null); return }
-        cache.get(url)?.let { cb(it); return }
+        // La même affiche se montre en petit dans une carte et en grand dans sa fenêtre : la petite, agrandie, serait floue.
+        cache.get(url)?.let { if (it.fits >= size) { cb(it.bmp); return } }
         // Deux logos d'équipes côte à côte (voir Sports.pairUrl).
         if (url.startsWith("teams:")) {
             val (a, b) = url.removePrefix("teams:").split("|").let { it.getOrElse(0) { "" } to it.getOrElse(1) { "" } }
             loadRaw(a) { la -> loadRaw(b) { lb ->
                 if (la == null || lb == null) { cb(la ?: lb); return@loadRaw }
-                val w = 600; val h = 400; val side = 230
+                val w = 600; val h = 400; val side = LOGO
                 val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 val c = android.graphics.Canvas(out)
                 c.drawColor(0xFF15171C.toInt())
@@ -275,7 +296,7 @@ internal object Covers {
                     c.drawBitmap(bmp, null, android.graphics.RectF(cx - bw / 2, h / 2 - bh / 2, cx + bw / 2, h / 2 + bh / 2), paint)
                 }
                 put(la, 160); put(lb, 440)
-                cache.put(url, out); cb(out)
+                cache.put(url, Kept(out, Int.MAX_VALUE)); cb(out)
             } }
             return
         }
@@ -286,20 +307,15 @@ internal object Covers {
         http.newCall(req).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) { main.post { cb(if (Channels.isFile(url)) plate(url) else null) } }
             override fun onResponse(call: Call, response: Response) {
-                val bmp = try {
-                    response.use { r ->
-                        val bytes = if (r.isSuccessful) r.body?.bytes() else null
-                        bytes?.let {
-                            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                            BitmapFactory.decodeByteArray(it, 0, it.size, o)
-                            var s = 1
-                            while (o.outWidth / (s * 2) >= size) s *= 2
-                            BitmapFactory.decodeByteArray(it, 0, it.size, BitmapFactory.Options().apply { inSampleSize = s; inPreferredConfig = Bitmap.Config.RGB_565 })
-                        }
-                    }
-                } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }
+                val read = response.bytesOrNull()?.let { decode(it, size, Bitmap.Config.RGB_565) }
                 main.post {
-                    if (bmp != null) { cache.put(url, bmp); cb(bmp) }
+                    if (read != null) {
+                        val (bmp, sample) = read
+                        val fits = coverFits(sample, size, bmp.width)
+                        // Une grande arrivée entre-temps reste : la petite la remplacerait.
+                        if ((cache.get(url)?.fits ?: 0) <= fits) cache.put(url, Kept(bmp, fits))
+                        cb(bmp)
+                    }
                     // Les vieilles vidéos YouTube n'ont pas la grande miniature 16:9 : on prend la petite.
                     else if (url.endsWith("/hq720.jpg")) load(url.removeSuffix("hq720.jpg") + "mqdefault.jpg", size, cb)
                     // Un logo retiré de la collection : le nom de la chaîne plutôt qu'un cadre vide.
@@ -329,7 +345,7 @@ private object MusicServer {
             override fun onFailure(call: Call, e: IOException) { main.post { cb(null, 0) } }
             override fun onResponse(call: Call, response: Response) {
                 val code = response.code
-                val text = try { response.use { if (it.isSuccessful) it.body?.string() else null } } catch (_: Exception) { null }
+                val text = response.textOrNull()
                 main.post { cb(text, code) }
             }
         })

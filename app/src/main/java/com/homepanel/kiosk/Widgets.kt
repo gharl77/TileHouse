@@ -26,6 +26,9 @@ import kotlin.math.roundToInt
 fun Context.dp(v: Number): Int = (v.toFloat() * resources.displayMetrics.density + 0.5f).toInt()
 fun Context.dpf(v: Number): Float = v.toFloat() * resources.displayMetrics.density
 
+/** Pose un texte seulement s'il change : reposer le même refait la mise en page et redessine, même s'il n'y a rien de nouveau à lire. */
+fun TextView.putText(t: CharSequence) { if (!TextUtils.equals(text, t)) text = t }
+
 /** Vues rangées par identifiant, plusieurs par identifiant au besoin : un appareil peut figurer dans deux cartes de l'accueil. */
 class Views<V> {
     private val map = LinkedHashMap<String, ArrayList<V>>()

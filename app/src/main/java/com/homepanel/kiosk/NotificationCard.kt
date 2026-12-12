@@ -1,17 +1,16 @@
 package com.homepanel.kiosk
 
-import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.RingtoneManager
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -54,15 +53,29 @@ class Notice(
             "amber" to 0xFFFFB300.toInt(), "ambre" to 0xFFFFB300.toInt(),
         )
 
+        /** Plus long, un texte ne tient de toute façon pas à l'écran, et le mettre en page fige la tablette. */
+        private const val MAX_TITLE = 200
+        private const val MAX_MESSAGE = 2000
+
+        /** Services qui ouvrent la maison : leur bouton demande un second toucher, comme une serrure sur sa tuile. */
+        private val OPENING = setOf("lock.unlock", "lock.open", "cover.open_cover", "cover.toggle", "valve.open_valve", "alarm_control_panel.alarm_disarm")
+
+        /** Home Assistant accepte aussi « Lock.Unlock » : on compare en minuscules. */
+        fun opens(service: String): Boolean = service.trim().lowercase(java.util.Locale.ROOT) in OPENING
+
+        /** Ce que vise le bouton [a] : l'entité, qu'elle soit à côté du service ou dans ses données ; "" s'il n'en nomme pas. */
+        fun target(a: JSONObject): String = a.optString("entity_id").ifEmpty { a.optJSONObject("data")?.optString("entity_id").orEmpty() }
+
         fun parse(raw: String): Notice {
             val t = raw.trim()
-            val o = if (t.startsWith("{")) try { JSONObject(t) } catch (_: Exception) { null } else null
-            if (o == null) return Notice("", t, "💬", 30, 0xFFFFB300.toInt(), null, false)
+            // Throwable : un texte aux milliers de crochets imbriqués épuise la pile, et fermait l'app.
+            val o = if (t.startsWith("{")) try { JSONObject(t) } catch (_: Throwable) { null } else null
+            if (o == null) return Notice("", t.take(MAX_MESSAGE), "💬", 30, 0xFFFFB300.toInt(), null, false)
             val c = o.optString("color").trim().lowercase()
             val color = NAMED[c] ?: try { Color.parseColor(if (c.startsWith("#")) c else "#$c") } catch (_: Exception) { 0xFFFFB300.toInt() }
             return Notice(
-                title = o.optString("title"),
-                message = o.optString("message", o.optString("text")),
+                title = o.optString("title").take(MAX_TITLE),
+                message = o.optString("message", o.optString("text")).take(MAX_MESSAGE),
                 // Émoji trop récent pour la tablette (Android 8 = Emoji 5) : bulle par défaut plutôt qu'un carré.
                 icon = o.optString("icon").takeIf { it.isNotEmpty() && android.graphics.Paint().hasGlyph(it) } ?: "💬",
                 duration = o.optInt("duration", 30).coerceIn(0, 3600),
@@ -81,8 +94,24 @@ class Notice(
 /** Couche plein écran (voile sombre + encadré centré). Un toucher sur le voile ou « OK » ferme. */
 class NotificationCard(private val act: MainActivity) : FrameLayout(act) {
     private var bar: View? = null
-    private var timer: ValueAnimator? = null
     private var bitmap: Bitmap? = null
+    /** Temps d'affichage, en millisecondes, et moment de la fermeture (0 : reste affichée). */
+    private var shownFor = 0L
+    private var closesAt = 0L
+    /**
+     * Fermeture et barre de temps d'après l'heure, sans animation : avec les animations d'Android coupées, l'encadré se fermait
+     * aussitôt ouvert ; et la barre redessinait l'écran 60 fois par seconde pour avancer d'un cheveu.
+     */
+    private val autoClose = Runnable { close() }
+    private val moveBar = object : Runnable {
+        override fun run() {
+            val left = closesAt - SystemClock.uptimeMillis()
+            bar?.scaleX = (left.toFloat() / shownFor).coerceIn(0f, 1f)
+            if (left > 0) postDelayed(this, 250)
+        }
+    }
+    /** Change à chaque affichage : une confirmation restée ouverte ne doit pas fermer la notification suivante. */
+    private var turn = 0
     var onClosed: (() -> Unit)? = null
     /** Appelé quand on touche OK (la notification est alors lue). */
     private var onOk: (() -> Unit)? = null
@@ -107,6 +136,7 @@ class NotificationCard(private val act: MainActivity) : FrameLayout(act) {
 
     fun show(n: Notice, seconds: Int, onOk: (() -> Unit)? = null) {
         clear()
+        turn++
         this.onOk = onOk
         shownTag = n.tag
         val ctx = act
@@ -138,9 +168,10 @@ class NotificationCard(private val act: MainActivity) : FrameLayout(act) {
             gravity = Gravity.CENTER
             setLineSpacing(0f, 1.15f)
         })
-        if (n.imageFile != null) {
+        val capture = App.instance.notices.capture(n)
+        if (capture != null) {
             // Capture enregistrée (alerte caméra).
-            val bmp = decodeFile(n.imageFile, ctx.dp(560))
+            val bmp = decodeFile(capture, ctx.dp(560))
             if (bmp != null) {
                 bitmap = bmp
                 card.addView(ImageView(ctx).apply {
@@ -202,42 +233,60 @@ class NotificationCard(private val act: MainActivity) : FrameLayout(act) {
             RingtoneManager.getRingtone(ctx, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))?.play()
         } catch (_: Exception) {}
 
-        if (seconds > 0) timer = ValueAnimator.ofFloat(1f, 0f).apply {
-            duration = seconds * 1000L
-            interpolator = LinearInterpolator()
-            addUpdateListener { bar?.scaleX = it.animatedValue as Float }
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                private var cancelled = false
-                override fun onAnimationCancel(a: android.animation.Animator) { cancelled = true }
-                override fun onAnimationEnd(a: android.animation.Animator) { if (!cancelled) close() }
-            })
-            start()
+        if (seconds > 0) {
+            shownFor = seconds * 1000L
+            closesAt = SystemClock.uptimeMillis() + shownFor
+            postDelayed(autoClose, shownFor)
+            postDelayed(moveBar, 250)
         }
     }
 
-    /** Bouton d'action : appelle le service de HA, puis la notification est lue et se ferme. */
+    /** Le titre d'un bouton vient de l'extérieur : « OK » peut ouvrir la porte. On dit alors ce qu'il fait, et on demande. */
     private fun runAction(a: JSONObject) {
-        val ha = App.instance.ha
-        if (!ha.demo && ha.status != HaClient.Status.CONNECTED) {
-            android.widget.Toast.makeText(act, tr("Home Assistant ne répond pas : commande impossible pour le moment."), android.widget.Toast.LENGTH_SHORT).show()
-            return
+        if (act.haOffline()) return
+        val name = a.optString("service")
+        if (!App.instance.config.confirmUnlock || !Notice.opens(name)) { callAction(a, onOk, turn); return }
+        val ok = onOk; val mine = turn
+        val (title, yes) = when (name.trim().lowercase(java.util.Locale.ROOT)) {
+            "lock.unlock" -> tr("Déverrouiller ?") to tr("Déverrouiller")
+            "alarm_control_panel.alarm_disarm" -> tr("Désarmer l'alarme ?") to tr("Désarmer")
+            "cover.toggle" -> tr("Ouvrir ou fermer ?") to tr("Confirmer")
+            else -> tr("Ouvrir ?") to tr("Ouvrir")
         }
-        val (domain, service) = a.optString("service").split('.', limit = 2)
-        ha.callService(domain, service, a.optString("entity_id"), a.optJSONObject("data"))
-        performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
-        onOk?.invoke(); onOk = null
-        close()
+        act.confirmUnlock(targetName(a).ifEmpty { name }, question = title, yes = yes) { if (!act.haOffline()) callAction(a, ok, mine) }
     }
+
+    /** Nom de l'entité visée par le bouton [a], comme sur sa tuile ; son identifiant si la tablette ne la suit pas. */
+    private fun targetName(a: JSONObject): String {
+        val id = Notice.target(a)
+        val room = App.instance.config.rooms.firstOrNull { it.find(id) != null }
+        val re = room?.find(id)
+        val e = App.instance.ha.states[id]
+        return if (room != null && re != null) Present.displayName(re, e, room.name) else e?.name ?: id
+    }
+
+    /** Appelle le service de HA ; la notification est alors lue ([ok]) et se ferme, si elle est encore à l'écran ([mine]). */
+    private fun callAction(a: JSONObject, ok: (() -> Unit)?, mine: Int) {
+        val (domain, service) = a.optString("service").split('.', limit = 2)
+        App.instance.ha.callService(domain, service, a.optString("entity_id"), a.optJSONObject("data"))
+        performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+        ok?.invoke()
+        if (mine == turn) { onOk = null; close() }
+    }
+
+    private fun stopClock() { removeCallbacks(autoClose); removeCallbacks(moveBar) }
+
+    override fun onDetachedFromWindow() { super.onDetachedFromWindow(); stopClock() }
 
     fun close() {
         if (!showing) return
         onOk = null
-        timer?.cancel(); timer = null
+        stopClock()
         animate().alpha(0f).setDuration(180).withEndAction { clear(); visibility = View.GONE; onClosed?.invoke() }.start()
     }
 
     private fun clear() {
-        timer?.cancel(); timer = null
+        stopClock()
         removeAllViews()
         bar = null
         bitmap?.recycle(); bitmap = null
@@ -248,7 +297,6 @@ class NotificationCard(private val act: MainActivity) : FrameLayout(act) {
 fun decodeFile(path: String, w: Int): Bitmap? = try {
     val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
     android.graphics.BitmapFactory.decodeFile(path, o)
-    var s = 1
-    while (o.outWidth / (s * 2) >= w) s *= 2
-    android.graphics.BitmapFactory.decodeFile(path, android.graphics.BitmapFactory.Options().apply { inSampleSize = s })
+    val s = sampleSize(o.outWidth, o.outHeight, w)
+    if (s == 0) null else android.graphics.BitmapFactory.decodeFile(path, android.graphics.BitmapFactory.Options().apply { inSampleSize = s })
 } catch (_: Throwable) { null }

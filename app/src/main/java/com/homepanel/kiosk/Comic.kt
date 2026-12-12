@@ -291,7 +291,7 @@ internal fun MainActivity.flashExtras(): List<Present.Chip> {
         val min = Comic.forgotten(e.changed, now) ?: continue
         val room = roomName[re.id].orEmpty(); val name = Present.displayName(re, e, room)
         // Les portes qui donnent dehors, comme les cartes « À voir maintenant », et celle du réfrigérateur.
-        if (re.id in counted && HomeFlow.alerts(re.id, "door", room, name, on, off) || Choices.fridge(re.id, name)) out += Present.Chip(0, Comic.doorText(name, min), 2, "late")
+        if (re.id in counted && HomeFlow.alerts(re.id, "door", room, name, on, off) || Choices.fridge(re.id, name)) out += Present.Chip(0, Comic.doorText(name, min), 2, "late", entity = re.id)
     }
     Comic.parcel(app.notices.unread, now)?.let { out += Present.Chip(0, (if ("📦" in it.notice.title) "" else "📦 ") + it.notice.title, 2, "parcel") }
     return out

@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -28,21 +29,30 @@ import kotlin.math.sin
  * réglages ou une caméra sont ouverts, et pendant les heures calmes. La pastille rouge reste tant que le détecteur est en alerte.
  */
 class SafetyAlarm(private val app: App) : HaClient.Listener {
-    /** [kind] : "smoke", "co" ou "leak". */
+    /** [kind] : "smoke", "co", "gas" ou "leak". */
     class Alert(val id: String, val kind: String, val name: String, val room: String, val at: Long) {
         val leak get() = kind == LEAK
     }
 
     companion object {
         const val TEST = "__test"
-        const val SMOKE = "smoke"; const val CO = "co"; const val LEAK = "leak"
+        const val SMOKE = "smoke"; const val CO = "co"; const val GAS = "gas"; const val LEAK = "leak"
 
-        /** Type d'alarme d'une entité : fumée, monoxyde ou gaz, fuite d'eau ; null si elle n'est pas surveillée. */
+        /** Type d'alarme d'une entité : fumée, monoxyde, gaz, fuite d'eau ; null si elle n'est pas surveillée. */
         fun kind(id: String, deviceClass: String): String? = if (!id.startsWith("binary_sensor.")) null else when (deviceClass) {
             "smoke" -> SMOKE
-            "carbon_monoxide", "gas" -> CO
+            "carbon_monoxide" -> CO
+            "gas" -> GAS
             "moisture" -> LEAK
             else -> null
+        }
+
+        /** Titre de l'alarme pour les détecteurs qui sonnent ([kinds]) : le plus dangereux, jamais un autre que ceux-là. */
+        fun title(kinds: Collection<String>): String = when {
+            SMOKE in kinds -> tr("Fumée détectée")
+            CO in kinds -> tr("Monoxyde de carbone détecté")
+            GAS in kinds -> tr("Gaz détecté")
+            else -> tr("Fuite d'eau détectée")
         }
 
         /** Le détecteur est-il en alerte, d'après son état ? Null s'il ne répond plus : on n'en sait rien, et une alarme en cours continue. */
@@ -108,6 +118,7 @@ class SafetyAlarm(private val app: App) : HaClient.Listener {
     private fun apply(raise: Boolean = true) {
         val list = active
         if (list.isEmpty()) siren.stop() else {
+            ScreenWake.on(app)
             // Une fuite seule sonne plus doucement ; la fumée ou le monoxyde prennent toujours la sirène.
             siren.start(raise, soft = list.all { it.leak })
             // Un autre écran est devant (réglages, caméra) : le tableau de bord revient pour montrer l'alarme.
@@ -138,9 +149,26 @@ class SafetyAlarm(private val app: App) : HaClient.Listener {
 
     /** Trace dans le centre de notifications (sans encadré ni son : l'écran d'alarme s'en charge). */
     private fun record(a: Alert) {
-        val title = when (a.kind) { CO -> tr("Monoxyde de carbone détecté"); LEAK -> tr("Fuite d'eau détectée"); else -> tr("Fumée détectée") }
-        app.notices.add(JSONObject().put("title", title).put("message", a.name + " · " + a.room)
+        app.notices.add(JSONObject().put("title", title(listOf(a.kind))).put("message", a.name + " · " + a.room)
             .put("icon", if (a.leak) "💧" else "🚨").put("color", if (a.leak) "blue" else "red").put("tag", "securite_" + a.id).toString())
+    }
+}
+
+/**
+ * Allume l'écran quand une alarme ou une minuterie sonne : Android l'éteint derrière un autre écran que le tableau de bord, et on
+ * entendait sonner une tablette noire. Dix secondes suffisent, l'alarme et le tableau de bord le gardent ensuite allumé.
+ */
+internal object ScreenWake {
+    private var lock: PowerManager.WakeLock? = null
+
+    @Suppress("DEPRECATION")
+    fun on(ctx: Context) {
+        try {
+            val l = lock ?: (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager)
+                .newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "TileHouse:alarme")
+                .also { it.setReferenceCounted(false); lock = it }
+            l.acquire(10_000L)
+        } catch (_: Exception) {}
     }
 }
 
@@ -156,11 +184,12 @@ class Siren(private val ctx: Context) {
     private var playingSoft = false
 
     fun start(raise: Boolean = true, soft: Boolean = false) {
+        // Volume d'alarme trop bas : une alarme de sécurité doit s'entendre, même si un essai discret sonne déjà. Une fuite d'eau
+        // ne remonte qu'un volume inaudible ; la fumée et le monoxyde demandent au moins la moitié du maximum.
+        if (raise && TimerAlarm.silent(ctx, loud = !soft)) TimerAlarm.raiseVolume(ctx)
         // Déjà en route : on ne change que pour passer de la sonnerie douce à la sirène.
         if (track != null) { if (playingSoft && !soft) stop() else return }
         playingSoft = soft
-        // Sonnerie inaudible (volume d'alarme à zéro) : une alarme de sécurité doit s'entendre.
-        if (raise && TimerAlarm.silent(ctx)) TimerAlarm.raiseVolume(ctx)
         try {
             val rate = 22050
             val pcm = if (soft) softPattern(rate) else pattern(rate)
@@ -235,12 +264,7 @@ internal fun MainActivity.syncSafety() {
         setImageResource(if (leakOnly) R.drawable.ic_drop else R.drawable.ic_smoke)
         imageTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
     }, LinearLayout.LayoutParams(dp(120), dp(120)))
-    box.addView(label(58f, Color.WHITE, true, when {
-        test -> tr("Essai de l'alarme")
-        leakOnly -> tr("Fuite d'eau détectée")
-        list.none { it.kind == SafetyAlarm.SMOKE } && list.any { it.kind == SafetyAlarm.CO } -> tr("Monoxyde de carbone détecté")
-        else -> tr("Fumée détectée")
-    }).apply { gravity = Gravity.CENTER; setPadding(0, dp(18), 0, dp(14)) })
+    box.addView(label(58f, Color.WHITE, true, if (test) tr("Essai de l'alarme") else SafetyAlarm.title(list.map { it.kind })).apply { gravity = Gravity.CENTER; setPadding(0, dp(18), 0, dp(14)) })
     val f = SimpleDateFormat("HH:mm", I18n.locale)
     for (a in list) {
         val what = if (a.id == SafetyAlarm.TEST) a.room else a.name + "  ·  " + a.room + "  ·  " + f.format(Date(a.at)) + (if (app.safety.isLost(a)) "  ·  " + tr("le détecteur ne répond plus") else "")

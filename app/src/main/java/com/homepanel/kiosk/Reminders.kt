@@ -52,5 +52,53 @@ object Reminders {
         return due.filter { fresh(it, now) }
     }
 
+    /**
+     * Suit un événement déplacé dans l'agenda : sans ceci, son rappel sonnait à l'ancienne heure. [events] : tout ce que les
+     * calendriers ont pour la période [from]–[to]. Un rappel n'est déplacé que si son événement a disparu de son heure et qu'un seul
+     * autre porte le même titre ; un événement qui se répète est laissé tranquille (lequel serait le bon ?), et aucun rappel n'est
+     * jamais effacé : un calendrier a pu être décoché.
+     */
+    fun moved(list: List<Reminder>, events: List<CalendarCard.Event>, from: Long, to: Long): List<Reminder> {
+        val keys = events.mapTo(HashSet()) { keyOf(it.title, it.start.time) }
+        return list.map { r ->
+            if (r.key in keys || r.eventStart < from || r.eventStart >= to) return@map r
+            val ev = events.filter { it.title == r.title }.distinctBy { it.start.time }.singleOrNull()?.takeIf { it.allDay == r.allDay && !it.recurring } ?: return@map r
+            val start = ev.start.time; val key = keyOf(ev.title, start)
+            if (list.any { it.key == key }) return@map r
+            val lead = r.eventStart - r.at
+            // « 15 min » ou « 1 h avant » suit l'heure ; « la veille à 19 h » suit le jour et garde son heure.
+            val at = if (!r.allDay && lead <= 3_600_000L) start - lead
+                else java.util.Calendar.getInstance().apply { timeInMillis = r.at; add(java.util.Calendar.DAY_OF_YEAR, HomeExtras.dayIndex(start, r.eventStart)) }.timeInMillis
+            Reminder(key, r.title, at, start, r.allDay)
+        }
+    }
+
+    /** Un rappel au moment de sonner, suivi si son événement a été déplacé ; [gone] : l'événement n'est plus à l'agenda. */
+    class Check(val reminder: Reminder, val gone: Boolean)
+
+    /**
+     * Relit l'agenda juste avant d'annoncer [r]. [answers] : ce que répond chaque calendrier pour la période [from]–[to]. Un seul qui ne
+     * répond pas, ou aucun calendrier choisi, et on ne sait rien : le rappel sonne comme d'habitude. Un événement disparu sonne aussi,
+     * en le disant : mieux vaut un rappel de trop qu'un rendez-vous manqué.
+     */
+    fun check(r: Reminder, answers: List<String?>, from: Long, to: Long): Check {
+        val events = ArrayList<CalendarCard.Event>()
+        for (text in answers) {
+            try { JSONArray(text ?: return Check(r, false)) } catch (_: Exception) { return Check(r, false) }
+            parseEvents(text, 0, events)
+        }
+        if (answers.isEmpty() || events.any { keyOf(it.title, it.start.time) == r.key }) return Check(r, false)
+        val after = moved(listOf(r), events, from, to).single()
+        return Check(after, after.key == r.key)
+    }
+
+    /** Applique [moved] aux rappels gardés sur la tablette. */
+    fun follow(ctx: Context, events: List<CalendarCard.Event>, from: Long, to: Long) {
+        val list = all(ctx)
+        if (list.isEmpty()) return
+        val after = moved(list, events, from, to)
+        if (after.map { it.key } != list.map { it.key }) save(ctx, after)
+    }
+
     fun fresh(r: Reminder, now: Long) = if (r.allDay) now < r.eventStart + 86_400_000L else now < r.eventStart + 3_600_000L
 }

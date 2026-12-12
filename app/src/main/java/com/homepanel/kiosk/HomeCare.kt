@@ -141,7 +141,13 @@ object HomeCare {
         val lights = ArrayList<RoomEntity>(); val locks = ArrayList<RoomEntity>(); val open = ArrayList<RoomEntity>()
         val mute = ArrayList<RoomEntity>(); val settling = ArrayList<RoomEntity>(); val blind = ArrayList<RoomEntity>()
         for (re in room.entities) {
-            val e = states[re.id] ?: continue
+            val e = states[re.id]
+            if (e == null) {
+                // Une serrure que Home Assistant ne connaît pas (renommée, supprimée) ne répond pas : on ne la dit pas verrouillée.
+                // Tant qu'aucun état n'est arrivé, on attend, sans alerter.
+                if (Present.domain(re.id) == "lock") { if (states.isEmpty()) settling.add(re) else mute.add(re) }
+                continue
+            }
             val kind = Present.chipKind(re.id, e)
             if (unconfirmed(e)) { if (settling(e, now)) settling.add(re) else mute.add(re); continue }
             if (e.silent) {
@@ -258,7 +264,7 @@ internal fun MainActivity.loadBirthdays() {
     val day0 = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
     val start = iso.format(day0.time); val end = iso.format(Date(day0.timeInMillis + 86_400_000L - 1000))
     app.snapshots.restGet("/api/calendars/$cal?start=${Uri.encode(start)}&end=${Uri.encode(end)}") { text ->
-        val arr = try { JSONArray(text ?: "[]") } catch (_: Exception) { JSONArray() }
+        val arr = try { JSONArray(calendarAnswer("birthday", cal, text) ?: "[]") } catch (_: Exception) { JSONArray() }
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(day0.time)
         birthdays = (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
@@ -304,7 +310,7 @@ class CountdownRing(ctx: android.content.Context) : View(ctx) {
 internal fun MainActivity.showNightSummary(title: String = "") {
     if (isFinishing || cleanBox != null) return
     var left = HomeCare.SUMMARY_SECONDS
-    val d = object : android.app.Dialog(this) {
+    val d = object : SheetDialog(this) {
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
             if (ev.actionMasked == MotionEvent.ACTION_DOWN) left = HomeCare.SUMMARY_SECONDS
             return super.dispatchTouchEvent(ev)
@@ -462,10 +468,14 @@ internal fun MainActivity.showNightSummary(title: String = "") {
             else if (lights.isNotEmpty()) card(R.drawable.ic_light, 0xFFFFD60A.toInt(), "${lights.size} " + tr("lumières allumées"), lights.joinToString(", ") { nameOf(it) }, Skin.mute, tr("Éteindre")) {
                 for (re in lights) Present.bulkOff(app.ha, re.id, app.ha.states[re.id])
             }
-            for (re in locks) card(R.drawable.ic_lock_open, 0xFFFF9F0A.toInt(), nameOf(re), tr("Déverrouillée"), Skin.mute, tr("Verrouiller")) { Present.bulkOff(app.ha, re.id, app.ha.states[re.id]) }
+            for (re in locks) {
+                // Une serrure bloquée n'est pas « déverrouillée » : le pêne est coincé, il faut aller voir.
+                val e = app.ha.states[re.id]; val jammed = e?.state == "jammed"
+                card(R.drawable.ic_lock_open, if (jammed) HomeCare.RED else 0xFFFF9F0A.toInt(), nameOf(re), if (e?.state == "unlocked") tr("Déverrouillée") else Present.status(e), if (jammed) HomeCare.RED else Skin.mute, tr("Verrouiller")) { Present.bulkOff(app.ha, re.id, app.ha.states[re.id]) }
+            }
             for (re in mutes[room].orEmpty()) {
                 val wait = n.settling.any { it.id == re.id }
-                card(R.drawable.ic_lock_open, 0xFFFF9F0A.toInt(), nameOf(re), HomeCare.muteText(app.ha.states[re.id]) + if (wait) "" else " · " + tr("à vérifier sur place"),
+                card(R.drawable.ic_lock_open, 0xFFFF9F0A.toInt(), nameOf(re), if (wait) tr("Vérification en cours…") else HomeCare.muteText(app.ha.states[re.id]) + " · " + tr("à vérifier sur place"),
                     if (wait) Skin.mute else HomeCare.RED, null, null)
             }
             for (re in openings) {
@@ -482,7 +492,14 @@ internal fun MainActivity.showNightSummary(title: String = "") {
         }
     }
     build()
-    val refresh = { build() }
+    fun content(): String {
+        val n = HomeCare.night(homeRoom(), app.ha.states)
+        return app.ha.reachable.toString() + "/" + muteNow(n) + "/" + (n.lights + n.locks + n.openings + n.blind).joinToString { re ->
+            val e = app.ha.states[re.id]; re.id + "=" + e?.state + "=" + nameOf(re) + "=" + Present.status(e) }
+    }
+    var shown = content()
+    // Seulement si quelque chose a changé : refait à chaque message, le bilan avalait les touchers en cours.
+    val refresh = { val c = content(); if (c != shown) { shown = c; build() } }
     chipDetailRefresh = refresh
     // L'anneau se vide en une minute ; un toucher dans la fenêtre repart pour une minute.
     val countdown = object : Runnable {

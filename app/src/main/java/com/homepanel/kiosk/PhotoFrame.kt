@@ -4,6 +4,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
+import android.util.JsonReader
+import android.util.JsonToken
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -24,11 +27,21 @@ object PhotoFrame {
     private var source = ""
     private var loadedAt = 0L
     private var index = 0
-    private val http by lazy { App.instance.ha.http.newBuilder().readTimeout(40, TimeUnit.SECONDS).pingInterval(0, TimeUnit.SECONDS).build() }
+    private val http by lazy {
+        App.instance.ha.http.newBuilder().readTimeout(40, TimeUnit.SECONDS).pingInterval(0, TimeUnit.SECONDS)
+            .addNetworkInterceptor(okhttp3.Interceptor { chain -> chain.proceed(withoutKeyElsewhere(chain.request(), cfg.immichUrl)) }).build()
+    }
     private val JSON = "application/json".toMediaType()
 
     private val cfg get() = App.instance.config
     val configured get() = cfg.immichUrl.isNotEmpty() && cfg.immichKey.isNotEmpty()
+
+    /**
+     * Serveur derrière un portail, ou ancien nom de domaine repris par un autre : une redirection emportait la clé des photos de la
+     * famille vers une autre machine. Elle n'accompagne que les demandes faites à celle de [immich].
+     */
+    internal fun withoutKeyElsewhere(r: Request, immich: String): Request =
+        if (r.header("x-api-key") == null || r.url.host == immich.toHttpUrlOrNull()?.host) r else r.newBuilder().removeHeader("x-api-key").build()
 
     private fun request(path: String, body: JSONObject? = null): Request? = try {
         Request.Builder().url(cfg.immichUrl.trimEnd('/') + path)
@@ -37,18 +50,20 @@ object PhotoFrame {
             .build()
     } catch (_: Exception) { null }
 
-    /** Appel JSON ; [cb] reçoit le texte de la réponse, ou null avec un message d'erreur lisible. */
-    private fun call(path: String, body: JSONObject? = null, cb: (String?, String?) -> Unit) {
+    /** Appel JSON, lu par [read] hors du fil principal ; [cb] reçoit ce qu'il en a tiré, ou null avec un message d'erreur lisible. */
+    private fun <T : Any> call(path: String, body: JSONObject?, read: (java.io.Reader) -> T, cb: (T?, String?) -> Unit) {
         val req = request(path, body) ?: run { cb(null, tr("Adresse Immich invalide")); return }
         http.newCall(req).enqueue(object : okhttp3.Callback {
             override fun onFailure(call: okhttp3.Call, e: java.io.IOException) { main.post { cb(null, e.message ?: tr("réseau")) } }
             override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
                 val code = response.code
-                val text = response.use { if (it.isSuccessful) it.body?.string() else null }
+                // Throwable : coupure en route, réponse illisible ou mémoire insuffisante. [cb] doit être appelé dans tous les cas.
+                val found = try { response.use { if (it.isSuccessful) it.body?.charStream()?.let(read) else null } } catch (_: Throwable) { null }
                 main.post {
                     when {
-                        text != null -> cb(text, null)
+                        found != null -> cb(found, null)
                         code == 401 || code == 403 -> cb(null, tr("Clé API refusée par Immich"))
+                        code in 200..299 -> cb(null, tr("réseau"))
                         else -> cb(null, "HTTP $code")
                     }
                 }
@@ -59,7 +74,7 @@ object PhotoFrame {
     /** Sources proposées dans les réglages : (nom, id) — favoris puis albums. [err] si Immich ne répond pas. */
     fun sources(cb: (List<Pair<String, String>>, String?) -> Unit) {
         if (!configured) { cb(emptyList(), tr("Configurez Immich (adresse et clé API) sur la page web")); return }
-        call("/api/albums") { text, err ->
+        call("/api/albums", null, { it.readText() }) { text, err ->
             if (text == null) { cb(emptyList(), err); return@call }
             val out = arrayListOf(tr("Favoris") to "favorites")
             try {
@@ -76,24 +91,55 @@ object PhotoFrame {
     fun test(cb: (String?) -> Unit) = sources { _, err -> cb(err) }
 
     private fun loadList(src: String, cb: (List<String>) -> Unit) {
-        val images = ArrayList<String>()
-        fun collect(arr: JSONArray?) {
-            if (arr != null) for (i in 0 until arr.length()) arr.getJSONObject(i).let {
-                // Photos seulement (pas les vidéos), et pas celles mises à la corbeille.
-                if (it.optString("type") == "IMAGE" && !it.optBoolean("isTrashed")) images.add(it.optString("id"))
-            }
-        }
         when {
-            src.startsWith("album:") -> call("/api/albums/" + src.removePrefix("album:")) { text, _ ->
-                try { collect(JSONObject(text ?: "{}").optJSONArray("assets")) } catch (_: Exception) {}
-                cb(images)
-            }
-            src == "favorites" -> call("/api/search/metadata", JSONObject().put("isFavorite", true).put("type", "IMAGE").put("size", 1000)) { text, _ ->
-                try { collect(JSONObject(text ?: "{}").optJSONObject("assets")?.optJSONArray("items")) } catch (_: Exception) {}
-                cb(images)
-            }
-            else -> cb(images)
+            src.startsWith("album:") -> call("/api/albums/" + src.removePrefix("album:"), null, { readIds(it) }) { ids, _ -> cb(ids ?: emptyList()) }
+            src == "favorites" -> call("/api/search/metadata", JSONObject().put("isFavorite", true).put("type", "IMAGE").put("size", 1000), { readIds(it) }) { ids, _ -> cb(ids ?: emptyList()) }
+            else -> cb(emptyList())
         }
+    }
+
+    /**
+     * Photos d'une réponse d'Immich : « assets » est leur liste (album), ou un objet qui la contient dans « items » (favoris). Lue au
+     * fil de l'eau : pour un album de milliers de photos elle fait plusieurs Mo, dont on ne garde que les identifiants.
+     */
+    private fun readIds(text: java.io.Reader): List<String> {
+        val out = ArrayList<String>()
+        val r = JsonReader(text)
+        r.beginObject()
+        while (r.hasNext()) {
+            if (r.nextName() != "assets") { r.skipValue(); continue }
+            when (r.peek()) {
+                JsonToken.BEGIN_ARRAY -> readAssets(r, out)
+                JsonToken.BEGIN_OBJECT -> {
+                    r.beginObject()
+                    while (r.hasNext()) if (r.nextName() == "items" && r.peek() == JsonToken.BEGIN_ARRAY) readAssets(r, out) else r.skipValue()
+                    r.endObject()
+                }
+                else -> r.skipValue()
+            }
+        }
+        return out
+    }
+
+    private fun readAssets(r: JsonReader, out: ArrayList<String>) {
+        r.beginArray()
+        while (r.hasNext()) {
+            var id = ""; var type = ""; var trashed = false
+            r.beginObject()
+            while (r.hasNext()) {
+                val name = r.nextName()
+                when {
+                    name == "id" && r.peek() == JsonToken.STRING -> id = r.nextString()
+                    name == "type" && r.peek() == JsonToken.STRING -> type = r.nextString()
+                    name == "isTrashed" && r.peek() == JsonToken.BOOLEAN -> trashed = r.nextBoolean()
+                    else -> r.skipValue()
+                }
+            }
+            r.endObject()
+            // Photos seulement (pas les vidéos), et pas celles mises à la corbeille.
+            if (type == "IMAGE" && !trashed && id.isNotEmpty()) out.add(id)
+        }
+        r.endArray()
     }
 
     /** Photo suivante (taille max [w]×[h]), ou null si aucune n'est disponible. */
@@ -119,7 +165,7 @@ object PhotoFrame {
         http.newCall(req).enqueue(object : okhttp3.Callback {
             override fun onFailure(call: okhttp3.Call, e: java.io.IOException) { main.post { cb(null) } }
             override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
-                val bytes = response.use { if (it.isSuccessful) it.body?.bytes() else null }
+                val bytes = response.bytesOrNull()
                 val bmp = bytes?.let { decode(it, w, h) }
                 main.post { cb(bmp) }
             }

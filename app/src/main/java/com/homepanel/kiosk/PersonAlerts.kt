@@ -4,6 +4,37 @@ import android.content.Intent
 import android.os.SystemClock
 
 /**
+ * Entités event.* (sonnette, détection) : leur état est l'heure de leur dernier événement. Home Assistant qui redémarre les rend
+ * muettes, puis les ramène avec cette même heure, parfois d'hier : sans ce tri, la tablette annonçait un visiteur en pleine nuit.
+ */
+class EventWatch {
+    private val last = HashMap<String, String>()
+    /** Entités dont le prochain état peut dater : la connexion a été coupée, ou elles ne répondaient plus. */
+    private val doubtful = HashSet<String>()
+
+    fun connectionLost() { doubtful.addAll(last.keys) }
+    fun keep(ids: Set<String>) { last.keys.retainAll(ids); doubtful.retainAll(ids) }
+
+    /**
+     * L'état [state] qui vient d'arriver est-il un nouvel événement ? Son âge n'est regardé qu'après une absence : l'horloge d'une
+     * tablette sans Internet peut être fausse, et un vrai coup de sonnette ne doit pas se perdre pour autant.
+     */
+    fun isNew(id: String, state: String, now: Long): Boolean {
+        if (isSilent(state)) {
+            last.putIfAbsent(id, state)
+            // « unknown » : elle répond, et n'a pas encore eu d'événement. Le prochain sera donc un vrai.
+            if (state == "unavailable") doubtful.add(id) else doubtful.remove(id)
+            return false
+        }
+        val before = last.put(id, state)
+        val doubt = doubtful.remove(id)
+        // Premier état reçu, ou même heure qu'avant : rien de nouveau.
+        if (before == null || before == state) return false
+        return !doubt || CameraHealth.iso(state)?.let { now - it < 120_000L } ?: true
+    }
+}
+
+/**
  * Alerte « personne détectée » : quand le détecteur de personne d'une caméra des pièces passe
  * à « on », la vue live de cette caméra s'ouvre en plein écran pendant quelques secondes.
  * Les détecteurs sont trouvés sur l'appareil de chaque caméra (Eufy : binary_sensor.<cam>_person)
@@ -17,19 +48,26 @@ class PersonAlerts(private val app: App) : HaClient.Listener {
     /** Une sonnette a-t-elle été trouvée parmi les caméras des pièces ? */
     val hasBell: Boolean get() = rings.isNotEmpty()
     private val last = HashMap<String, String>()
+    private val events = EventWatch()
     private val lastAlert = HashMap<String, Long>()
     private val lastRing = HashMap<String, Long>()
     private var scanning = false
+    /** Les caméras ont changé pendant une recherche : on la refait ensuite. */
+    private var scanAgain = false
+    private val retryScan = Runnable { rescan() }
 
     init { app.ha.addListener(this) }
 
     override fun onHaStatus(status: HaClient.Status) {
-        if (status == HaClient.Status.CONNECTED) rescan()
+        if (status == HaClient.Status.CONNECTED) rescan() else events.connectionLost()
     }
 
     /** Recherche les détecteurs des caméras présentes dans les pièces (à la connexion et quand les pièces changent). */
     fun rescan() {
-        if (app.ha.demo || scanning) return
+        main.removeCallbacks(retryScan)
+        // Sans connexion, aucune réponse possible : la recherche se fera en se connectant.
+        if (app.ha.demo || app.ha.status != HaClient.Status.CONNECTED) return
+        if (scanning) { scanAgain = true; return }
         val cams = app.config.rooms.flatMap { r -> r.entities.map { it.id } }.filter { it.startsWith("camera.") }.distinct()
         // Les caméras de l'accueil n'alertent pas, mais leur vignette dit aussi si elles sont hors ligne.
         val shown = (cams + app.config.homeCameras).distinct()
@@ -45,7 +83,13 @@ class PersonAlerts(private val app: App) : HaClient.Listener {
                 for (s in info.ringSensors) ring.putIfAbsent(s, c)
             }
             health.addAll(info.health)
-            if (--left == 0) { scanning = false; apply(found, ring, health) }
+            if (--left == 0) {
+                scanning = false
+                apply(found, ring, health)
+                if (scanAgain) { scanAgain = false; rescan() }
+                // Home Assistant démarrait et n'a pas pu tout dire : on lui redemande, sinon la sonnette resterait muette.
+                else if (shown.any { CameraResolver.cached(it) == null }) main.postDelayed(retryScan, 60_000)
+            }
         }
     }
 
@@ -54,6 +98,7 @@ class PersonAlerts(private val app: App) : HaClient.Listener {
         sensors = map
         rings = ring
         last.keys.retainAll(map.keys + ring.keys)
+        events.keep(map.keys + ring.keys)
         app.ha.setExtraEntities(map.keys + ring.keys + health)
     }
 
@@ -66,15 +111,13 @@ class PersonAlerts(private val app: App) : HaClient.Listener {
             val cam = sensors[id] ?: continue
             val e = app.ha.states[id] ?: continue
             val st = e.state
-            val before = last.put(id, st)
-            if (before == null) continue // état reçu à la connexion : pas une nouvelle détection
             if (id.startsWith("event.")) {
                 // Entité event : l'état (horodatage) change à chaque détection ; event_type dit quoi.
-                if (st == before || st == "unknown" || st == "unavailable") continue
+                if (!events.isNew(id, st, System.currentTimeMillis())) continue
                 val type = e.attrs.str("event_type").lowercase()
                 if (type in PERSON) { record(cam, "person"); trigger(cam, true) }
                 else if (motionToo && type.isNotEmpty()) { record(cam, "motion"); trigger(cam, false) }
-            } else if (st == "on" && before == "off") {
+            } else if (last.put(id, st) == "off" && st == "on") { // rien au premier état reçu : pas une nouvelle détection
                 val isPerson = id.substringAfter('.').split('_').any { it in PERSON }
                 if (isPerson || motionToo) { record(cam, if (isPerson) "person" else "motion"); trigger(cam, isPerson) }
             }
@@ -85,10 +128,9 @@ class PersonAlerts(private val app: App) : HaClient.Listener {
     private fun checkRing(id: String, cam: String) {
         val e = app.ha.states[id] ?: return
         val st = e.state
-        val before = last.put(id, st) ?: return
-        val rang = if (id.startsWith("event.")) st != before && st != "unknown" && st != "unavailable" &&
+        val rang = if (id.startsWith("event.")) events.isNew(id, st, System.currentTimeMillis()) &&
             e.attrs.str("event_type").lowercase().let { it.isEmpty() || it == "ring" || it == "press" || it == "doorbell" }
-        else st == "on" && before == "off"
+        else last.put(id, st) == "off" && st == "on"
         if (rang) app.lastRingAt = System.currentTimeMillis()
         if (!rang || !app.config.doorbellAlert) return
         // L'event et le binary_sensor d'une même sonnette arrivent ensemble : une seule alerte.
@@ -115,6 +157,8 @@ class PersonAlerts(private val app: App) : HaClient.Listener {
         if (app.ha.demo || LiveActivity.showing == camera) return
         val now = SystemClock.elapsedRealtime()
         lastAlert[camera] = now
+        // Alarme de fumée ou de fuite en cours : la caméra cacherait l'écran rouge et son bouton d'arrêt. L'alerte reste dans la cloche.
+        if (app.safety.active.isNotEmpty()) return
         val room = cfg.rooms.firstOrNull { r -> r.find(camera) != null }
         val re = room?.find(camera)
         val name = if (re != null) Present.displayName(re, app.ha.states[camera], room.name) else camera.substringAfter('.')

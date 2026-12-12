@@ -181,7 +181,7 @@ private fun Context.comicScore(g: Scores.Game, big: Boolean): View {
 internal fun MainActivity.showScores() {
     val games = activeGames()
     if (games.isEmpty()) return
-    val d = android.app.Dialog(this)
+    val d = SheetDialog(this)
     d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
     val box = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
@@ -213,7 +213,7 @@ internal fun MainActivity.showSources(e: EntityState) {
     val list = e.attrs.optJSONArray("source_list")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() } }.orEmpty()
     if (list.isEmpty()) return
     val current = e.attrs.str("app_name").ifEmpty { e.attrs.str("source") }
-    val d = android.app.Dialog(this)
+    val d = SheetDialog(this)
     d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
     val box = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL

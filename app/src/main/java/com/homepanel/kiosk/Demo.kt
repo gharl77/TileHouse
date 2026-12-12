@@ -235,6 +235,7 @@ object Demo {
         st("todo.groceries", "4", n("Épicerie", "Groceries")),
         st("sensor.home_power", "2.4", n("Puissance de la maison", "Home power"), "unit_of_measurement" to "kW", "device_class" to "power", "state_class" to "measurement"),
         st("sensor.energy_today", "18.6", n("Énergie aujourd'hui", "Energy today"), "unit_of_measurement" to "kWh", "device_class" to "energy", "state_class" to "total_increasing"),
+        st("sensor.daily_cost", "4.35", n("Électricité : coût moyen par jour", "Electricity: average daily cost"), "unit_of_measurement" to "CAD", "device_class" to "monetary"),
         st("todo.chores", "2", n("Tâches", "Chores")),
         st("input_select.washer", n("À vider", "To empty"), n("Laveuse", "Washer"), "options" to listOf(n("En cours", "Running"), n("À vider", "To empty"), n("Inactive", "Idle"))),
         st("sensor.morning_summary", "07:00", n("Résumé du matin", "Morning summary"),
