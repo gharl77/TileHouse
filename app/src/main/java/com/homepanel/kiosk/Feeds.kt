@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import org.xmlpull.v1.XmlPullParser
 import java.text.SimpleDateFormat
@@ -21,13 +22,42 @@ object Feeds {
     class Feed(val items: List<Item>, val error: String?, val at: Long)
 
     private val main = Handler(Looper.getMainLooper())
-    private val cache = HashMap<String, Feed>()
+    /**
+     * Les derniers flux lus, les moins récemment consultés d'abord. Leur nombre est borné : la page web peut en essayer autant qu'elle
+     * veut, et chacun restait en mémoire jusqu'à l'arrêt de l'app.
+     */
+    private val cache = object : LinkedHashMap<String, Feed>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Feed>?): Boolean = size > MAX_FEEDS
+    }
+    /** Machines des flux gardés : un flux de la maison (lecteur de nouvelles local) peut montrer les images de sa propre machine. */
+    @Volatile private var feedHosts: Set<String> = emptySet()
     private val loading = HashSet<String>()
     private val waiting = HashMap<String, MutableList<(Feed) -> Unit>>()
     private val http by lazy {
         App.instance.ha.http.newBuilder().readTimeout(20, TimeUnit.SECONDS).pingInterval(0, TimeUnit.SECONDS).build()
     }
+    /**
+     * Pour les images. Un flux venu d'Internet pouvait donner comme image une adresse de la maison (le routeur, Home Assistant…) et la
+     * faire appeler par la tablette. Vérifié sur la connexion elle-même, donc aussi après une redirection.
+     */
+    private val imageHttp by lazy { guarded(http) { feedHosts } }
+
+    /** [client], qui n'appelle plus les adresses de la maison ; [hosts] : les machines des flux, relues à chaque demande. */
+    internal fun guarded(client: okhttp3.OkHttpClient, hosts: () -> Set<String>): okhttp3.OkHttpClient = client.newBuilder().addNetworkInterceptor { chain ->
+        // La connexion est ouverte, rien n'est encore envoyé : on voit l'adresse réellement jointe, quel que soit le nom donné.
+        val to = chain.connection()?.socket()?.inetAddress
+        if (to != null && !mayFetch(to, chain.request().url.host, hosts())) throw java.io.IOException("local address refused")
+        chain.proceed(chain.request())
+    }.build()
+
+    /** L'image servie par [address] (machine [host]) peut-elle être demandée ? Oui sur Internet, et sur la machine d'un des flux ([hosts]). */
+    internal fun mayFetch(address: java.net.InetAddress, host: String, hosts: Set<String>): Boolean =
+        !Guard.privateAddress(address) || host.lowercase(Locale.ROOT) in hosts
+
     private const val TTL = 20 * 60_000L
+    private const val MAX_FEEDS = 24
+    /** Nouvelles gardées par flux : on en montre une dizaine. */
+    internal const val MAX_ITEMS = 100
     private const val MAX_FEED = 3 * 1024 * 1024
     private const val MAX_IMAGE = 6 * 1024 * 1024
 
@@ -97,6 +127,7 @@ object Feeds {
     private fun finish(url: String, f: Feed) {
         loading.remove(url)
         cache[url] = f
+        feedHosts = cache.keys.mapNotNullTo(HashSet()) { it.toHttpUrlOrNull()?.host }
         waiting.remove(url)?.forEach { it(f) }
     }
 
@@ -147,6 +178,7 @@ object Feeds {
                     if (image == null) image = Regex("<img[^<>]+src=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE).find(raw)?.groupValues?.get(1)
                     val t = plain(title.take(2_000)).take(300)
                     if (t.isNotEmpty()) out.add(Item(t, plain(raw).take(2_000).let { if (it == t) "" else it }, date, image?.replace("&amp;", "&")))
+                    if (out.size >= MAX_ITEMS) break
                 }
             }
         }
@@ -234,7 +266,7 @@ object Feeds {
         val req = try { Request.Builder().url(url).header("User-Agent", "TileHouse/" + App.instance.updater.installed).build() } catch (_: Exception) { null }
         fun done(b: Bitmap?) { if (b != null) images.put(url, b); imgWaiting.remove(url)?.forEach { it(b) } }
         if (req == null) { done(null); return }
-        http.newCall(req).enqueue(object : okhttp3.Callback {
+        imageHttp.newCall(req).enqueue(object : okhttp3.Callback {
             override fun onFailure(call: okhttp3.Call, e: java.io.IOException) { main.post { done(null) } }
             override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
                 val bytes = try { response.use { if (it.isSuccessful) it.body?.byteStream()?.let { s -> limited(s, MAX_IMAGE).readBytes() } else null } } catch (_: Throwable) { null }

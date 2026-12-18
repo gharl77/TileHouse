@@ -80,7 +80,8 @@ class Notice(
                 icon = o.optString("icon").takeIf { it.isNotEmpty() && android.graphics.Paint().hasGlyph(it) } ?: "💬",
                 duration = o.optInt("duration", 30).coerceIn(0, 3600),
                 color = color,
-                image = o.optString("image").takeIf { it.contains('.') && !it.contains("://") },
+                // Une entité (caméra ou image), rien d'autre : le nom finit dans une adresse de Home Assistant.
+                image = o.optString("image").trim().lowercase(java.util.Locale.ROOT).takeIf { EntityId.valid(it) },
                 sound = o.optBoolean("sound", false),
                 tag = o.optString("tag").trim(),
                 imageFile = o.optString("imageFile").takeIf { it.isNotEmpty() },

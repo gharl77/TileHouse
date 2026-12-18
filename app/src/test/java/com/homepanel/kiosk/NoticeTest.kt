@@ -48,4 +48,11 @@ class NoticeTest {
         assertEquals(null, Notice.parse("""{"message":"x","image":"https://exemple.com/a.jpg"}""").image)
         assertEquals("camera.porche", Notice.parse("""{"message":"x","image":"camera.porche"}""").image)
     }
+
+    /** L'image d'une notification est une entité : son nom finit dans une adresse de Home Assistant. */
+    @Test fun theImageIsAnEntityAndNothingElse() {
+        for (bad in listOf("camera.x/../../states", "camera.x?token=1", "../api/config", "camera.", "porche", "camera.a b", "/api/states"))
+            assertEquals(bad, null, Notice.parse(org.json.JSONObject().put("message", "x").put("image", bad).toString()).image)
+        assertEquals("image.radar_meteo", Notice.parse("""{"message":"x","image":" image.radar_meteo "}""").image)
+    }
 }

@@ -12,6 +12,9 @@ class App : Application() {
     lateinit var web: WebServer
         private set
 
+    /** Essais du code PIN tapé sur la tablette elle-même, comptés à part de ceux de la page web (voir [PinTries]). */
+    val tabletPin = PinTries()
+
     /** Liste complète des entités HA, chargée seulement dans les réglages. */
     var catalog: Catalog? = null
 
@@ -208,14 +211,15 @@ class App : Application() {
                 val floorsArr = fr.optJSONArray("result") ?: return@request
                 val areasArr = ar.optJSONArray("result") ?: return@request
                 val byFloor = HashMap<String, ArrayList<String>>()
+                // Une ligne incomplète est sautée : une exception ici, sur le fil principal, fermait l'app à chaque connexion.
                 for (i in 0 until areasArr.length()) {
-                    val a = areasArr.getJSONObject(i)
-                    val f = a.str("floor_id")
-                    if (f.isNotEmpty()) byFloor.getOrPut(f) { ArrayList() }.add(a.getString("area_id"))
+                    val a = areasArr.optJSONObject(i) ?: continue
+                    val f = a.str("floor_id"); val area = a.str("area_id")
+                    if (f.isNotEmpty() && area.isNotEmpty()) byFloor.getOrPut(f) { ArrayList() }.add(area)
                 }
-                val list = (0 until floorsArr.length()).map { i ->
-                    val f = floorsArr.getJSONObject(i)
-                    val id = f.getString("floor_id")
+                val list = (0 until floorsArr.length()).mapNotNull { i ->
+                    val f = floorsArr.optJSONObject(i) ?: return@mapNotNull null
+                    val id = f.str("floor_id").ifEmpty { return@mapNotNull null }
                     Floor(id, f.str("name").ifEmpty { id }, byFloor[id] ?: emptyList())
                 }
                 if (config.mergeFloors(list)) notifyConfigChanged()

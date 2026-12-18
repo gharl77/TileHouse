@@ -62,6 +62,26 @@ object Guard {
         return host(to).let { it == null || it != host(from) }
     }
 
+    /**
+     * Un chemin de Home Assistant bâti avec un nom venu d'ailleurs (image d'une notification, calendrier choisi sur la page) reste-t-il
+     * où on le croit ? « camera.x/../../autre » ferait lire à la tablette, avec son jeton, n'importe quelle adresse de Home Assistant.
+     */
+    fun plainPath(path: String): Boolean {
+        if (!path.startsWith("/") || path.startsWith("//") || '\\' in path) return false
+        return path.substringBefore('?').substringBefore('#').split('/').none { seg -> seg.replace("%2e", ".", ignoreCase = true).let { it == "." || it == ".." } }
+    }
+
+    /**
+     * Adresse de la maison ou de la tablette elle-même (réseau privé, boucle locale, lien local), jamais celle d'un site Internet. Un
+     * flux de nouvelles ne doit pas pouvoir faire appeler le routeur ou Home Assistant en les donnant comme image.
+     */
+    fun privateAddress(a: java.net.InetAddress): Boolean {
+        if (a.isAnyLocalAddress || a.isLoopbackAddress || a.isLinkLocalAddress || a.isSiteLocalAddress || a.isMulticastAddress) return true
+        val b = a.address
+        // 100.64.0.0/10 (réseau partagé d'un fournisseur ou d'un VPN) et fc00::/7 (adresses privées en IPv6).
+        return if (b.size == 4) (b[0].toInt() and 0xFF) == 100 && (b[1].toInt() and 0xC0) == 0x40 else (b[0].toInt() and 0xFE) == 0xFC
+    }
+
     private val SECRET_NAME = Regex("token|password|secret|entity_picture|api_?key", RegexOption.IGNORE_CASE)
 
     /**

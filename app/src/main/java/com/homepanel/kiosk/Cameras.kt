@@ -87,7 +87,8 @@ class Snapshots(private val app: App) {
     fun fetch(path: String, targetWidth: Int, cb: (Bitmap?) -> Unit) {
         val cfg = app.config
         // Le chemin d'une photo vient d'une entité : « @ailleurs/x » enverrait le jeton de Home Assistant à une autre machine.
-        if (!cfg.isConfigured || !path.startsWith("/")) { cb(null); return }
+        // « camera.x/../../autre » (image d'une notification) lui ferait lire, avec le jeton, une tout autre adresse de Home Assistant.
+        if (!cfg.isConfigured || !Guard.plainPath(path)) { cb(null); return }
         val req = try {
             Request.Builder()
                 .url(cfg.url.trimEnd('/') + path + (if ('?' in path) "&" else "?") + "t=" + System.currentTimeMillis())
@@ -112,7 +113,7 @@ class Snapshots(private val app: App) {
     /** GET REST authentifié, réponse texte (null en cas d'échec). */
     fun restGet(path: String, cb: (String?) -> Unit) {
         if (app.ha.demo) { val r = Demo.rest(path); main.post { cb(r) }; return }
-        if (!path.startsWith("/")) { cb(null); return }
+        if (!Guard.plainPath(path)) { cb(null); return }
         val cfg = app.config
         val req = try {
             Request.Builder().url(cfg.url.trimEnd('/') + path).header("Authorization", "Bearer ${cfg.token}").build()
@@ -128,7 +129,7 @@ class Snapshots(private val app: App) {
 
     /** État d'une entité via l'API REST (utilisé pour l'URL RTSP fournie par l'intégration). */
     fun getState(entityId: String, cb: (String?) -> Unit) {
-        if (app.ha.demo) { main.post { cb(null) }; return }
+        if (app.ha.demo || !EntityId.valid(entityId)) { main.post { cb(null) }; return }
         val cfg = app.config
         val req = try {
             Request.Builder().url(cfg.url.trimEnd('/') + "/api/states/" + entityId)
@@ -485,7 +486,7 @@ object CameraResolver {
             if (deviceId.isEmpty()) { done(cameraId, emptyList(), platform, settled(reg), cb); return@request }
             ha.request(JSONObject().put("type", "search/related").put("item_type", "device").put("item_id", deviceId)) { rel ->
                 val arr = rel.optJSONObject("result")?.optJSONArray("entity")
-                val ids = if (arr == null) emptyList() else (0 until arr.length()).map { arr.getString(it) }
+                val ids = if (arr == null) emptyList() else (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotEmpty() }
                 done(cameraId, ids, platform, settled(rel), cb)
             }
         }

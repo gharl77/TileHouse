@@ -78,4 +78,47 @@ class FeedsTest {
         assertTrue(Feeds.parseDate("2026-11-10") > 0)
         assertNull(null)
     }
+
+    /** Un flux sans fin ne garde que ses premières nouvelles. */
+    @Test fun aFeedKeepsOnlyItsFirstItems() {
+        val many = (1..Feeds.MAX_ITEMS + 40).joinToString("") { "<item><title>Nouvelle $it</title></item>" }
+        val items = parse("<rss><channel>$many</channel></rss>")
+        assertEquals(Feeds.MAX_ITEMS, items.size)
+        assertEquals("Nouvelle 1", items.first().title); assertEquals("Nouvelle ${Feeds.MAX_ITEMS}", items.last().title)
+    }
+
+    /** L'image d'une nouvelle : jamais une adresse de la maison, sauf sur la machine d'un flux qui s'y trouve lui-même. */
+    @Test fun aFeedImageIsNotAnAddressOfTheHouse() {
+        fun ip(a: String) = java.net.InetAddress.getByName(a)
+        val feeds = setOf("nouvelles.example", "192.168.1.50")
+        assertTrue(Feeds.mayFetch(ip("93.184.216.34"), "images.example", feeds))
+        assertTrue(Feeds.mayFetch(ip("192.168.1.50"), "192.168.1.50", feeds))
+        for ((a, host) in listOf("192.168.1.1" to "192.168.1.1", "127.0.0.1" to "localhost", "10.0.0.2" to "images.example", "192.168.1.10" to "maison.local", "fd00::5" to "fd00::5"))
+            assertTrue("$a $host", !Feeds.mayFetch(ip(a), host, feeds))
+    }
+
+    /** Le refus arrive avant que la demande parte : la machine visée ne reçoit rien. */
+    @Test fun aRefusedImageIsNeverAsked() {
+        val server = java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"))
+        val got = java.util.concurrent.LinkedBlockingQueue<String>()
+        Thread {
+            repeat(2) {
+                try {
+                    server.accept().use { s ->
+                        s.soTimeout = 1500
+                        val line = try { s.getInputStream().bufferedReader().readLine() } catch (_: java.io.IOException) { null }
+                        got.add(line ?: "")
+                        if (line != null) s.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".toByteArray()); flush() }
+                    }
+                } catch (_: Exception) {}
+            }
+        }.apply { isDaemon = true; start() }
+        val request = okhttp3.Request.Builder().url("http://127.0.0.1:${server.localPort}/a.jpg").build()
+        assertThrows(java.io.IOException::class.java) { Feeds.guarded(okhttp3.OkHttpClient()) { emptySet() }.newCall(request).execute() }
+        assertEquals("", got.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+        // La machine d'un flux de la maison, elle, répond.
+        assertEquals("ok", Feeds.guarded(okhttp3.OkHttpClient()) { setOf("127.0.0.1") }.newCall(request).execute().use { it.body?.string() })
+        assertTrue(got.poll(5, java.util.concurrent.TimeUnit.SECONDS).orEmpty().startsWith("GET /a.jpg"))
+        server.close()
+    }
 }

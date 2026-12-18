@@ -205,7 +205,7 @@ class ConfigStore(ctx: Context) {
         set(v) = p.edit().putString("lang", v).apply()
     var dimMinutes: Int
         get() = p.getInt("dim", 0)
-        set(v) = p.edit().putInt("dim", v).apply()
+        set(v) = p.edit().putInt("dim", v.coerceIn(0, 240)).apply()
     /** Écran de veille : "black" (noir), "clock" (heure + météo), "radar" (balayage et voyants) ou "photos" (cadre photo). */
     var dimStyle: String
         get() = p.getString("dimStyle", "clock") ?: "clock"
@@ -671,7 +671,7 @@ class ConfigStore(ctx: Context) {
     /** Luminosité de l'écran imposée par l'app (5–100 %), -1 = celle du système. */
     var brightness: Int
         get() = p.getInt("brightness", -1)
-        set(v) = p.edit().putInt("brightness", v).apply()
+        set(v) = p.edit().putInt("brightness", if (v <= 0) -1 else v.coerceIn(5, 100)).apply()
 
     var webEnabled: Boolean
         get() = p.getBoolean("web", true)

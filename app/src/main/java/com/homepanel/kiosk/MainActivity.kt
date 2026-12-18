@@ -1062,8 +1062,14 @@ class MainActivity : Activity(), HaClient.Listener {
             .setTitle(tr("Réglages"))
             .setView(FrameLayout(this).apply { setPadding(dp(24), dp(8), dp(24), 0); addView(input) })
             .setPositiveButton("OK") { _, _ ->
-                if (input.text.toString() == pin) startActivity(Intent(this, SettingsActivity::class.java))
-                else Toast.makeText(this, tr("Code incorrect"), Toast.LENGTH_SHORT).show()
+                // Comme sur la page web : après cinq erreurs il faut attendre, de plus en plus longtemps. Sinon les dix mille codes de
+                // quatre chiffres s'essayaient à la main en une soirée, et le code ouvre aussi l'export des jetons.
+                val wait = app.tabletPin.attempt("tablet", input.text.toString() == pin, SystemClock.elapsedRealtime())
+                when {
+                    wait == 0L -> startActivity(Intent(this, SettingsActivity::class.java))
+                    wait == PinTries.WRONG -> Toast.makeText(this, tr("Code incorrect"), Toast.LENGTH_SHORT).show()
+                    else -> Toast.makeText(this, ((wait + 59_999) / 60_000).let { min -> if (min <= 1) tr("Trop d'essais. Patientez une minute.") else tr("Trop d'essais. Réessayez dans") + " $min min." }, Toast.LENGTH_LONG).show()
+                }
             }
             .setNegativeButton(tr("Annuler"), null)
             .show().let { d -> openSheets.add(d); d.setOnDismissListener { openSheets.remove(d) } }

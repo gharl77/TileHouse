@@ -222,7 +222,7 @@ class HaClient {
                     // La réponse d'un service (bibliothèque de Music Assistant) est gardée entière, même longue.
                     if (text.length > 50_000 && text.indexOf("\"type\":\"result\"").let { it in 0..120 } && text.indexOf("\"response\":").let { it !in 0..400 }) CompactJson.parse(text)
                     else JSONObject(text)
-                } catch (_: Exception) { return }
+                } catch (_: Throwable) { return } // mémoire insuffisante comprise : ce message est perdu, pas l'application
                 main.post { if (myGen == gen) handle(webSocket, msg) }
             }
 

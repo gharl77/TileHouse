@@ -73,4 +73,20 @@ class GuardTest {
         assertEquals(-120_000L, KitchenTimers.parse(text, now + 720_000L)[0].left)
         for (bad in listOf(null, "", "pas du json", "[{}]", """[{"total":0,"end":5}]""")) assertTrue(KitchenTimers.parse(bad, now).isEmpty())
     }
+
+    /** Un nom venu d'ailleurs ne fait pas lire à la tablette, avec son jeton, une autre adresse de Home Assistant que celle prévue. */
+    @Test fun aPathStaysWhereItStarts() {
+        for (ok in listOf("/api/camera_proxy/camera.entree", "/api/calendars/calendar.les_erables?start=2026-12-18T00%3A00%3A00-05%3A00&end=x", "/api/image/serve/abc123/512x512",
+            "/local/photos/lea.jpg?v=2", "/api/history/period/2026-12-18T00%3A00%3A00?filter_entity_id=sensor.salon..x")) assertTrue(ok, Guard.plainPath(ok))
+        for (bad in listOf("/api/camera_proxy/camera.x/../../states", "/api/camera_proxy/..", "/api/calendars/%2e%2e/%2E%2e/config", "/api/calendars/.%2E/x", "/api/./states",
+            "//ailleurs.example/x", "/api/camera_proxy\\..\\..\\states", "api/states", "", "@ailleurs.example/x")) assertFalse(bad, Guard.plainPath(bad))
+    }
+
+    /** Les adresses de la maison, que l'image d'un flux venu d'Internet ne peut pas faire appeler. */
+    @Test fun theAddressesOfTheHouse() {
+        fun private(a: String) = Guard.privateAddress(java.net.InetAddress.getByName(a))
+        for (a in listOf("192.168.1.1", "10.0.0.5", "172.16.4.4", "172.31.255.1", "127.0.0.1", "169.254.10.10", "0.0.0.0", "100.64.0.1", "100.127.9.9",
+            "::1", "fe80::1", "fd12:3456::1", "fc00::1", "::ffff:192.168.1.1", "224.0.0.251")) assertTrue(a, private(a))
+        for (a in listOf("8.8.8.8", "172.32.0.1", "100.63.255.255", "100.128.0.1", "192.169.1.1", "2606:4700::1111", "::ffff:8.8.8.8")) assertFalse(a, private(a))
+    }
 }

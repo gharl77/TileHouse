@@ -2,6 +2,23 @@
 
 TileHouse uses calendar versioning: `YEAR.MONTH.N`.
 
+## 2026.12.5
+
+A second review, a week after the first one. Nothing serious was found; these are small reinforcements.
+
+**Security**
+
+- **News images stay on the Internet**: a feed can no longer make the tablet call a device of your home (the router, Home Assistant…) by giving its address as the image of a story. A feed hosted at home still shows the images of its own machine.
+- **The PIN asked on the tablet** now waits like the web page does: after five wrong codes, a minute, then longer each time.
+- **A name stays a name**: the image of a notification, a calendar or an entity whose name is written like a path (`camera.x/../…`) can no longer make the tablet read another address of Home Assistant with its token.
+- The settings page tells the browser not to guess the type of its answers, and not to give the tablet's address to the sites it links to.
+
+**Reliability**
+
+- **News**: the tablet keeps the last 24 feeds it read and 100 stories per feed, instead of every feed tried since the app started (the page's *Test* button could fill the memory).
+- An incomplete floor or area in Home Assistant's answer, or a message nested too deeply to be read, no longer closes the app.
+- A restored backup can no longer set a sleep delay or a brightness outside the allowed range.
+
 ## 2026.12.4
 
 A full review of the app: security, reliability, speed. More than a hundred problems fixed.

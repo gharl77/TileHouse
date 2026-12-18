@@ -1205,7 +1205,9 @@ TileHouse reopens by itself once the update is installed.
 - **Wake on motion** is off by default. When you turn it on, the front camera's frames are compared in memory at very low resolution
   and thrown away: nothing is recorded, saved or sent.
 - The web page requires the **PIN** when one is set: 4 digits at least, and 5 wrong attempts from a device make it wait, longer each
-  time. Use a PIN on any shared network.
+  time. The PIN asked on the tablet itself waits the same way. Use a PIN on any shared network.
+- The image of a news story is only fetched from the Internet, or from the machine of a feed you added yourself: a feed cannot make
+  the tablet call your router or another device of your home.
 - **Without a PIN**, anyone on your Wi‑Fi can open the page, but not take your tokens and passwords out of the tablet: they cannot
   be exported; changing the address of Home Assistant, MQTT, Immich or Music Assistant to another machine asks for its token or
   password again, so a saved one is never sent elsewhere; and the first PIN can only be chosen on the tablet.

@@ -155,6 +155,9 @@ class WebServer(private val app: App) {
             "Content-Type: ${r.type}; charset=utf-8\r\n" +
             "Content-Length: ${bytes.size}\r\n" +
             "Cache-Control: no-store\r\n" +
+            // Une réponse est ce que dit son type, jamais une page ; et l'adresse de la tablette ne suit pas un lien vers l'extérieur.
+            "X-Content-Type-Options: nosniff\r\n" +
+            "Referrer-Policy: same-origin\r\n" +
             // Seul Home Assistant (et la page elle-même) peut intégrer cette page dans un cadre.
             "Content-Security-Policy: frame-ancestors 'self' ${haOrigin()}\r\n" +
             "Connection: close\r\n\r\n"
@@ -232,7 +235,11 @@ class WebServer(private val app: App) {
             "POST /api/home/preview" -> ok(onMain { JSONObject().put("ok", app.onHomePreview?.invoke(req.str("moment")) == true) })
             "POST /api/launch/preview" -> ok(onMain { JSONObject().put("ok", Launch.applies(req.str("id")) && app.onLaunchPreview?.invoke(req.str("id")) == true) })
             "POST /api/safety/test" -> ok(onMain { app.safety.test(req.optBoolean("keepVolume"), req.optBoolean("leak")); JSONObject().put("ok", true) })
-            "POST /api/alert/test" -> ok(onMain { app.alerts.test(req.str("camera"), req.optBoolean("ring")); JSONObject().put("ok", true) })
+            "POST /api/alert/test" -> {
+                val cam = req.str("camera")
+                if (!cam.startsWith("camera.") || !EntityId.valid(cam)) return Reply(400, JSON, err(tr("Requête invalide")))
+                ok(onMain { app.alerts.test(cam, req.optBoolean("ring")); JSONObject().put("ok", true) })
+            }
             "POST /api/demo" -> ok(onMain { app.setDemo(req.optBoolean("on")); state() })
             "POST /api/rooms" -> onMain {
                 val cfg = app.config
