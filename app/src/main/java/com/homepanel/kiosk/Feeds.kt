@@ -19,7 +19,8 @@ import java.util.concurrent.TimeUnit
  */
 object Feeds {
     class Item(val title: String, val summary: String, val date: Long, val image: String?)
-    class Feed(val items: List<Item>, val error: String?, val at: Long)
+    /** [home] : l'adresse du flux a répondu depuis la maison (lecteur de nouvelles local), et non depuis Internet. */
+    class Feed(val items: List<Item>, val error: String?, val at: Long, val home: Boolean = false)
 
     private val main = Handler(Looper.getMainLooper())
     /**
@@ -29,30 +30,81 @@ object Feeds {
     private val cache = object : LinkedHashMap<String, Feed>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Feed>?): Boolean = size > MAX_FEEDS
     }
-    /** Machines des flux gardés : un flux de la maison (lecteur de nouvelles local) peut montrer les images de sa propre machine. */
-    @Volatile private var feedHosts: Set<String> = emptySet()
+    /** Images que les flux de la maison montrent de leur propre machine (adresse de l'image → machine) : voir [homeImages]. */
+    @Volatile private var imagesAtHome: Map<String, String> = emptyMap()
     private val loading = HashSet<String>()
     private val waiting = HashMap<String, MutableList<(Feed) -> Unit>>()
-    private val http by lazy {
+    private val base by lazy {
         App.instance.ha.http.newBuilder().readTimeout(20, TimeUnit.SECONDS).pingInterval(0, TimeUnit.SECONDS).build()
     }
+    /** Pour les flux : leurs redirections sont surveillées ([Origin]). */
+    private val http by lazy { followed(base) }
     /**
      * Pour les images. Un flux venu d'Internet pouvait donner comme image une adresse de la maison (le routeur, Home Assistant…) et la
      * faire appeler par la tablette. Vérifié sur la connexion elle-même, donc aussi après une redirection.
      */
-    private val imageHttp by lazy { guarded(http) { feedHosts } }
+    private val imageHttp by lazy { guarded(base, ::homeOf) }
 
-    /** [client], qui n'appelle plus les adresses de la maison ; [hosts] : les machines des flux, relues à chaque demande. */
-    internal fun guarded(client: okhttp3.OkHttpClient, hosts: () -> Set<String>): okhttp3.OkHttpClient = client.newBuilder().addNetworkInterceptor { chain ->
+    /**
+     * Une lecture de flux et les machines qu'elle joint, l'une après l'autre. La première est l'adresse écrite par le propriétaire, où
+     * qu'elle soit : un lecteur de nouvelles peut être à la maison. Les suivantes sont des redirections : un flux d'Internet ne peut pas
+     * s'en servir pour faire appeler le routeur ou un autre appareil de la maison.
+     */
+    internal class Origin {
+        @Volatile private var first = true
+        /** L'adresse du flux a répondu depuis la maison. */
+        @Volatile var home = false
+            private set
+        /** Une machine a été jointe : [home] est connu. */
+        val reached get() = !first
+        /** La machine jointe ([atHome] : à la maison) peut-elle recevoir la demande ? */
+        @Synchronized fun mayReach(atHome: Boolean): Boolean {
+            if (first) { first = false; home = atHome; return true }
+            return home || !atHome
+        }
+    }
+
+    /** [client], pour lire un flux : chaque machine jointe passe par [Origin.mayReach], vérifié sur la connexion elle-même. */
+    internal fun followed(client: okhttp3.OkHttpClient): okhttp3.OkHttpClient = client.newBuilder().addNetworkInterceptor { chain ->
         // La connexion est ouverte, rien n'est encore envoyé : on voit l'adresse réellement jointe, quel que soit le nom donné.
         val to = chain.connection()?.socket()?.inetAddress
-        if (to != null && !mayFetch(to, chain.request().url.host, hosts())) throw java.io.IOException("local address refused")
+        val origin = chain.request().tag(Origin::class.java)
+        if (to != null && origin != null && !origin.mayReach(Guard.privateAddress(to))) throw java.io.IOException("local address refused")
         chain.proceed(chain.request())
     }.build()
 
-    /** L'image servie par [address] (machine [host]) peut-elle être demandée ? Oui sur Internet, et sur la machine d'un des flux ([hosts]). */
+    /** [client], qui n'appelle plus les adresses de la maison ; [hosts] : les machines permises à la demande, relues à chaque fois. */
+    internal fun guarded(client: okhttp3.OkHttpClient, hosts: (Request) -> Set<String>): okhttp3.OkHttpClient = client.newBuilder().addNetworkInterceptor { chain ->
+        // La connexion est ouverte, rien n'est encore envoyé : on voit l'adresse réellement jointe, quel que soit le nom donné.
+        val to = chain.connection()?.socket()?.inetAddress
+        if (to != null && !mayFetch(to, chain.request().url.host, hosts(chain.request()))) throw java.io.IOException("local address refused")
+        chain.proceed(chain.request())
+    }.build()
+
+    /** L'image servie par [address] (machine [host]) peut-elle être demandée ? Oui sur Internet, et sur une machine permise ([hosts]). */
     internal fun mayFetch(address: java.net.InetAddress, host: String, hosts: Set<String>): Boolean =
         !Guard.privateAddress(address) || host.lowercase(Locale.ROOT) in hosts
+
+    /** Machine de la maison que la demande d'une image peut joindre : celle du flux qui la montre. Elle suit la demande dans ses redirections. */
+    internal class Home(val host: String)
+    internal fun homeOf(r: Request): Set<String> = setOfNotNull(r.tag(Home::class.java)?.host)
+
+    /** Demande de l'image [url] ; [home] : ce que les flux de la maison montrent de leur propre machine ([homeImages]). */
+    internal fun imageRequest(url: String, home: Map<String, String>): Request.Builder = Request.Builder().url(url).tag(Home::class.java, home[url]?.let { Home(it) })
+
+    /**
+     * Les images que la tablette peut demander à une adresse de la maison : celles qu'un flux de la maison ([Feed.home]) montre de sa
+     * propre machine. C'est l'adresse jointe qui décide, pas le nom : un flux d'Internet dont le nom désignerait soudain une adresse de
+     * la maison n'y gagne rien, et il ne peut pas non plus viser la machine d'un autre flux.
+     */
+    internal fun homeImages(feeds: Map<String, Feed>): Map<String, String> {
+        val out = HashMap<String, String>()
+        for ((url, feed) in feeds) {
+            val host = url.toHttpUrlOrNull()?.host?.takeIf { feed.home } ?: continue
+            for (i in feed.items) i.image?.let { if (it.toHttpUrlOrNull()?.host == host) out[it] = host }
+        }
+        return out
+    }
 
     private const val TTL = 20 * 60_000L
     private const val MAX_FEEDS = 24
@@ -60,6 +112,8 @@ object Feeds {
     internal const val MAX_ITEMS = 100
     private const val MAX_FEED = 3 * 1024 * 1024
     private const val MAX_IMAGE = 6 * 1024 * 1024
+    /** Adresse d'une image : au-delà, ce n'en est pas une, et cent par flux rempliraient la mémoire. */
+    private const val MAX_ADDRESS = 2_000
 
     /** Lit au plus [max] octets : un lien qui renvoie un fichier énorme ne doit pas remplir la mémoire. */
     private fun limited(input: java.io.InputStream, max: Int): java.io.InputStream {
@@ -84,25 +138,28 @@ object Feeds {
         if (url.startsWith("demo:")) { val f = Feed(demoItems(), null, System.currentTimeMillis()); cache[url] = f; cb(f); return }
         waiting.getOrPut(url) { ArrayList() }.add(cb)
         if (!loading.add(url)) return
+        val origin = Origin()
         val req = try {
-            Request.Builder().url(url).header("User-Agent", "TileHouse/" + App.instance.updater.installed)
+            Request.Builder().url(url).tag(Origin::class.java, origin).header("User-Agent", "TileHouse/" + App.instance.updater.installed)
                 .header("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml, */*").build()
         } catch (_: Exception) { null }
         if (req == null) { finish(url, Feed(emptyList(), tr("Lien invalide"), System.currentTimeMillis())); return }
         // Dernières nouvelles connues, lues ici (fil principal) : un flux en panne garde ses nouvelles.
         val old = c?.items ?: emptyList()
+        // De la maison ou d'Internet : su dès la première machine jointe ; si la panne arrive avant elle, comme la dernière fois.
+        fun home() = if (origin.reached) origin.home else c?.home == true
         http.newCall(req).enqueue(object : okhttp3.Callback {
             override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
-                main.post { finish(url, Feed(old, e.message ?: tr("réseau"), System.currentTimeMillis())) }
+                main.post { finish(url, Feed(old, e.message ?: tr("réseau"), System.currentTimeMillis(), home())) }
             }
             override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
                 val feed = response.use { r ->
-                    if (!r.isSuccessful) Feed(old, "HTTP ${r.code}", System.currentTimeMillis())
+                    if (!r.isSuccessful) Feed(old, "HTTP ${r.code}", System.currentTimeMillis(), home())
                     else try {
                         val items = parse(limited(r.body!!.byteStream(), MAX_FEED))
-                        Feed(items, if (items.isEmpty()) tr("Aucune nouvelle dans ce flux") else null, System.currentTimeMillis())
+                        Feed(items, if (items.isEmpty()) tr("Aucune nouvelle dans ce flux") else null, System.currentTimeMillis(), home())
                     } catch (_: Throwable) { // mémoire insuffisante comprise
-                        Feed(old, tr("Ce lien n'est pas un flux RSS ou Atom"), System.currentTimeMillis())
+                        Feed(old, tr("Ce lien n'est pas un flux RSS ou Atom"), System.currentTimeMillis(), home())
                     }
                 }
                 main.post { finish(url, feed) }
@@ -127,7 +184,7 @@ object Feeds {
     private fun finish(url: String, f: Feed) {
         loading.remove(url)
         cache[url] = f
-        feedHosts = cache.keys.mapNotNullTo(HashSet()) { it.toHttpUrlOrNull()?.host }
+        imagesAtHome = homeImages(cache)
         waiting.remove(url)?.forEach { it(f) }
     }
 
@@ -177,7 +234,7 @@ object Feeds {
                     val raw = beginning(summary.ifBlank { content }, 20_000)
                     if (image == null) image = Regex("<img[^<>]+src=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE).find(raw)?.groupValues?.get(1)
                     val t = plain(title.take(2_000)).take(300)
-                    if (t.isNotEmpty()) out.add(Item(t, plain(raw).take(2_000).let { if (it == t) "" else it }, date, image?.replace("&amp;", "&")))
+                    if (t.isNotEmpty()) out.add(Item(t, plain(raw).take(2_000).let { if (it == t) "" else it }, date, image?.replace("&amp;", "&")?.takeIf { it.length <= MAX_ADDRESS }))
                     if (out.size >= MAX_ITEMS) break
                 }
             }
@@ -263,7 +320,7 @@ object Feeds {
         val list = imgWaiting[url]
         if (list != null) { list.add(cb); return }
         imgWaiting[url] = arrayListOf(cb)
-        val req = try { Request.Builder().url(url).header("User-Agent", "TileHouse/" + App.instance.updater.installed).build() } catch (_: Exception) { null }
+        val req = try { imageRequest(url, imagesAtHome).header("User-Agent", "TileHouse/" + App.instance.updater.installed).build() } catch (_: Exception) { null }
         fun done(b: Bitmap?) { if (b != null) images.put(url, b); imgWaiting.remove(url)?.forEach { it(b) } }
         if (req == null) { done(null); return }
         imageHttp.newCall(req).enqueue(object : okhttp3.Callback {

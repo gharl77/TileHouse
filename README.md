@@ -1206,11 +1206,12 @@ TileHouse reopens by itself once the update is installed.
   and thrown away: nothing is recorded, saved or sent.
 - The web page requires the **PIN** when one is set: 4 digits at least, and 5 wrong attempts from a device make it wait, longer each
   time. The PIN asked on the tablet itself waits the same way. Use a PIN on any shared network.
-- The image of a news story is only fetched from the Internet, or from the machine of a feed you added yourself: a feed cannot make
-  the tablet call your router or another device of your home.
+- The image of a news story is only fetched from the Internet, or from the machine of a feed hosted at home, for its own stories: a
+  feed from the Internet cannot make the tablet call your router or another device of your home, not even by redirecting to it.
 - **Without a PIN**, anyone on your Wi‑Fi can open the page, but not take your tokens and passwords out of the tablet: they cannot
   be exported; changing the address of Home Assistant, MQTT, Immich or Music Assistant to another machine asks for its token or
-  password again, so a saved one is never sent elsewhere; and the first PIN can only be chosen on the tablet.
+  password again, so a saved one is never sent elsewhere; and the first PIN can only be chosen on the tablet (a backup restored on
+  a tablet that holds no token or password yet brings its own).
 - The web page only accepts JSON requests from itself (basic CSRF protection) and can only be embedded in a frame by Home Assistant.
   Without a PIN, it only answers to the tablet's own address or a local name, so that a website cannot pass itself off as the tablet.
 - A notification or a tile cannot unlock a door by accident: with the confirmation on, its button asks first.

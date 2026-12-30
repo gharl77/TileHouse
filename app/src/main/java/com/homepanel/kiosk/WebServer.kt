@@ -28,7 +28,7 @@ class WebServer(private val app: App) {
         val info = try { app.packageManager.getPackageInfo(app.packageName, 0) } catch (_: Exception) { null }
         (info?.versionName ?: "") + "-" + (info?.lastUpdateTime ?: 0L)
     }
-    private class Reply(val code: Int, val type: String, val body: String)
+    internal class Reply(val code: Int, val type: String, val body: String)
 
     @Volatile private var server: ServerSocket? = null
     @Volatile var port = 0
@@ -124,10 +124,13 @@ class WebServer(private val app: App) {
                 if (method == "POST" && path == "/api/wallpaper/upload") { respond(s, uploadWallpaper(headers, input, len, who)); return }
                 if (method == "POST" && path == "/api/avatar/upload") { respond(s, uploadAvatar(headers, input, len, java.net.URLDecoder.decode(headers["x-entity"].orEmpty(), "UTF-8"), who)); return }
                 if (len > 2_000_000) { respond(s, Reply(413, JSON, err(tr("Requête trop grosse")))); return }
-                val body = readBody(input, len)
                 // Throwable : des milliers de crochets imbriqués font déborder la pile du lecteur JSON, et l'erreur fermait l'application.
                 val reply = try {
-                    route(method, path, headers, String(body, Charsets.UTF_8), who)
+                    // Lu une seule fois : un code posé pendant que la demande est en route ne doit pas passer pour un code donné par elle.
+                    val pin = app.config.pin
+                    // Le code d'abord, le corps ensuite : un inconnu faisait garder à la tablette jusqu'à deux mégaoctets par connexion,
+                    // le temps d'être refusé.
+                    answer(input, len, open(method, path) ?: checkPin(pin, headers["x-pin"], who)) { route(method, path, headers, it, pin) }
                 } catch (e: Throwable) {
                     Reply(400, JSON, err(e.message ?: tr("Requête invalide")))
                 }
@@ -169,7 +172,8 @@ class WebServer(private val app: App) {
 
     // ------------------------------------------------------------ API
 
-    private fun route(method: String, path: String, headers: Map<String, String>, body: String, who: String): Reply {
+    /** Ce qui se demande sans code PIN, et sans corps : la page, ses traductions, l'empreinte de la version. Null pour tout le reste. */
+    private fun open(method: String, path: String): Reply? {
         if (method == "GET" && (path == "/" || path == "/index.html")) {
             val html = app.assets.open("config.html").use { it.readBytes().toString(Charsets.UTF_8) }
             return Reply(200, "text/html", html)
@@ -183,10 +187,11 @@ class WebServer(private val app: App) {
         // Empreinte de la version installée (numéro et moment de l'installation) : la page la relit pour se recharger après
         // une mise à jour. Sans code d'accès, comme les traductions : elle ne dit rien de la maison.
         if (method == "GET" && path == "/api/build") return ok(JSONObject().put("build", buildStamp))
+        return null
+    }
 
-        // Lu une seule fois : un code posé pendant que la demande est en route ne doit pas passer pour un code donné par elle.
-        val pin = app.config.pin
-        checkPin(pin, headers["x-pin"], who)?.let { return it }
+    /** Le reste de l'API, une fois le code PIN ([pin], vérifié avant de lire le corps) accepté. */
+    private fun route(method: String, path: String, headers: Map<String, String>, body: String, pin: String): Reply {
         /** La demande vient de quelqu'un qui connaît le code PIN (et non d'une tablette qui n'en a pas). */
         val known = pin.isNotEmpty()
         // Protection CSRF simple : l'API n'accepte que les requêtes JSON de la page elle-même.
@@ -812,16 +817,6 @@ class WebServer(private val app: App) {
         } ?: refuse(busyUpload())
     }
 
-    /**
-     * Un refus est envoyé après avoir lu le fichier reçu (s'il est de taille raisonnable) : sinon le navigateur voit une connexion
-     * coupée au lieu du message d'erreur.
-     */
-    private fun drain(input: InputStream, len: Int) {
-        if (len !in 1..30_000_000) return
-        val buf = ByteArray(64 * 1024); var left = len
-        while (left > 0) { val n = input.read(buf, 0, minOf(buf.size, left)); if (n < 0) break; left -= n }
-    }
-
     /** Un seul envoi de fichier à la fois ([receive]), sinon null : une photo occupe toute sa taille en mémoire, et deux APK s'écriraient l'un sur l'autre. */
     private fun alone(receive: () -> Reply): Reply? {
         if (!uploading.compareAndSet(false, true)) return null
@@ -874,6 +869,23 @@ class WebServer(private val app: App) {
     companion object {
         private const val JSON = "application/json"
         private const val MAX_CLIENTS = 24
+
+        /**
+         * Un refus est envoyé après avoir lu ce qui a été reçu (s'il est de taille raisonnable) : sinon le navigateur voit une connexion
+         * coupée au lieu du message d'erreur. Rien n'en est gardé.
+         */
+        internal fun drain(input: InputStream, len: Int) {
+            if (len !in 1..30_000_000) return
+            val buf = ByteArray(64 * 1024); var left = len
+            while (left > 0) { val n = input.read(buf, 0, minOf(buf.size, left)); if (n < 0) break; left -= n }
+        }
+
+        /**
+         * Réponse à une demande de [len] octets. [early] se décide sans son corps (la page elle-même, ou le refus du code PIN) : le corps
+         * est alors lu sans être gardé. Sinon il est lu en entier et remis à [route].
+         */
+        internal fun answer(input: InputStream, len: Int, early: Reply?, route: (String) -> Reply): Reply =
+            if (early != null) early.also { drain(input, len) } else route(String(readBody(input, len), Charsets.UTF_8))
 
         /**
          * Lit les [len] octets d'une demande à mesure qu'ils arrivent : la taille annoncée par un inconnu ne réserve rien d'avance. Le

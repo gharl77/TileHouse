@@ -3,6 +3,7 @@ package com.homepanel.kiosk
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -34,5 +35,13 @@ class OutsideDataTest {
     @Test fun onlyRealEntityIds() {
         for (id in listOf("light.cuisine", "sensor.temp_2")) assertTrue(id, EntityId.valid(id))
         for (id in listOf("", "../config", "light", "Light.cuisine", "light._x", "light.a__b", "light.a/b", "light.a?b")) assertFalse(id, EntityId.valid(id))
+    }
+
+    /** Ce que le lecteur de notifications lira comme un objet, le nettoyage le lit aussi : une espace insécable devant ne cache pas le fichier. */
+    @Test fun aSpaceInFrontDoesNotHideTheFile() {
+        for (front in listOf("\u00a0", "\u2003 ", " \n", "\u000b")) {
+            val n = Notice.parse(NoticeStore.outside(front + """{"message":"Colis","imageFile":"/data/x"}"""))
+            assertNull(front.map { it.code }.toString(), n.imageFile); assertEquals("Colis", n.message)
+        }
     }
 }

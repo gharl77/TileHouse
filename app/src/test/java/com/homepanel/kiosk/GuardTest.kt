@@ -89,4 +89,22 @@ class GuardTest {
             "::1", "fe80::1", "fd12:3456::1", "fc00::1", "::ffff:192.168.1.1", "224.0.0.251")) assertTrue(a, private(a))
         for (a in listOf("8.8.8.8", "172.32.0.1", "100.63.255.255", "100.128.0.1", "192.169.1.1", "2606:4700::1111", "::ffff:8.8.8.8")) assertFalse(a, private(a))
     }
+
+    /** Le lecteur d'adresses retire les tabulations et les sauts de ligne avant de chercher les « .. » : pour lui, « .<tab>. » en est un. */
+    @Test fun aHiddenCharacterDoesNotMoveThePath() {
+        for (bad in listOf("/api/calendars/calendar.x/.\t./.\t./states?start=x", "/api/calendars/calendar.x/.\n./states", "/api/calendars/%2e\r./config",
+            "/api/camera_proxy/camera.x/.\u000c./states", "/api/calendars/calendar.x\u0000", "/api/calendars/calendar.x\u007f")) assertFalse(bad.map { it.code }.toString(), Guard.plainPath(bad))
+    }
+
+    /** Ce que le garde laisse passer, le réseau le demande tel quel : jamais un chemin plus court que celui qu'on a écrit. */
+    @Test fun whatPassesIsWhatTheNetworkAsks() {
+        val pieces = listOf("x", "calendar.x", "", ".", "..", "%2e", "%2E%2e", ".%2e", "\t", ".\t.", "\t..", "..\n", "%2e\r.", ".\u000c.", "..\u0000", ". .", ".\u00a0.", "..;", "%252e%252e", "\u2024\u2024", "\uff0e\uff0e")
+        val names = pieces + pieces.flatMap { a -> pieces.map { "$a/$it" } } + pieces.flatMap { a -> pieces.flatMap { b -> pieces.map { "$a/$b/$it" } } }
+        for (name in names) {
+            val path = "/api/calendars/$name"
+            if (!Guard.plainPath("$path?start=x")) continue
+            val asked = try { okhttp3.Request.Builder().url("http://ha.example:8123$path?start=x").build().url.encodedPath } catch (_: IllegalArgumentException) { continue }
+            assertTrue(name.map { it.code }.toString() + " -> " + asked, asked.startsWith("/api/calendars/") && asked.count { it == '/' } == path.count { it == '/' })
+        }
+    }
 }

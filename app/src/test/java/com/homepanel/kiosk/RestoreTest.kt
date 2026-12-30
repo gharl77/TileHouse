@@ -2,6 +2,7 @@ package com.homepanel.kiosk
 
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -96,5 +97,35 @@ class RestoreTest {
     @Test fun aBackupDoesNotBringItsPinToATabletInUse() {
         val c = home(); c.importJson(backup(secrets = """"pin":"1234""""), trusted = false); assertEquals("", c.pin)
         val fresh = store(); fresh.importJson(backup("http://192.168.1.10:8123", secrets = """"token":"jeton","pin":"1234""""), trusted = false); assertEquals("1234", fresh.pin); assertEquals("jeton", fresh.token)
+    }
+
+    /** Le nom d'un calendrier finit dans une adresse de Home Assistant : seul un nom d'entité est gardé, qu'il vienne de la page ou d'une sauvegarde. */
+    @Test fun onlyEntityNamesAreKeptAsCalendars() {
+        val c = store()
+        c.calendars = listOf("calendar.les_erables", "calendar.x/.\t./.\t./states", "calendar.x/../../states", "calendar.les_rives")
+        assertEquals(listOf("calendar.les_erables", "calendar.les_rives"), c.calendars)
+        c.recycleCalendar = "calendar.collection"; c.wasteCalendar = "calendar.collection"; c.peakCalendar = "calendar.peaks"
+        for (bad in listOf("calendar.x/.\t./.\t./states", "calendar.x/../../states", "calendar.x?y=1", "Calendar.X")) { c.recycleCalendar = bad; c.wasteCalendar = bad; c.peakCalendar = bad }
+        assertEquals(listOf("calendar.collection", "calendar.collection", "calendar.peaks"), listOf(c.recycleCalendar, c.wasteCalendar, c.peakCalendar))
+        c.importJson(JSONObject().put("format", "homepanel-config").put("home", JSONObject().put("calendars", JSONArray(listOf("calendar.x/.\t./states", "calendar.les_rives"))).put("recycleCalendar", "calendar.x/.\n./config")))
+        assertEquals(listOf("calendar.les_rives"), c.calendars); assertEquals("calendar.collection", c.recycleCalendar)
+        // Aucun calendrier : le réglage se vide toujours.
+        c.recycleCalendar = ""; assertEquals("", c.recycleCalendar)
+    }
+
+    /** Le code d'une sauvegarde suit la règle de celui qu'on tape : des chiffres, quatre au moins. Un autre ne pourrait plus être tapé sur la tablette. */
+    @Test fun aBackupPinIsOneTheTabletCanType() {
+        for (bad in listOf("12ab", "abcd", "123", "12 34")) {
+            val fresh = store(); fresh.importJson(backup("http://192.168.1.10:8123", secrets = "\"token\":\"jeton\",\"pin\":\"$bad\""), trusted = false); assertEquals(bad, "", fresh.pin)
+            val used = home().apply { pin = "4321" }; used.importJson(backup(secrets = "\"pin\":\"$bad\""), trusted = true); assertEquals(bad, "4321", used.pin)
+        }
+        val changed = home().apply { pin = "4321" }; changed.importJson(backup(secrets = "\"pin\":\"987654\""), trusted = true); assertEquals("987654", changed.pin)
+        val removed = home().apply { pin = "4321" }; removed.importJson(backup(secrets = "\"pin\":\"\""), trusted = true); assertEquals("", removed.pin)
+    }
+
+    /** Un port hors limites, venu d'une sauvegarde écrite à la main, est ramené dans les limites. */
+    @Test fun aPortStaysAPort() {
+        val c = store(); c.mqttPort = 700_000; assertEquals(65535, c.mqttPort); c.mqttPort = -4; assertEquals(1, c.mqttPort)
+        c.importJson(JSONObject().put("format", "homepanel-config").put("mqtt", JSONObject().put("port", 99_999))); assertEquals(65535, c.mqttPort)
     }
 }

@@ -29,9 +29,12 @@ class NoticeStore(private val ctx: Context) {
         /** [path] est-il une capture rangée directement dans [dir] ? (« .. » et les liens sont résolus.) */
         fun isCapture(path: String, dir: java.io.File): Boolean = java.io.File(path).canonicalFile.parentFile == dir.canonicalFile
 
-        /** Notification venue de l'extérieur (MQTT, page web), sans le fichier d'image que seule l'app peut joindre. */
+        /**
+         * Notification venue de l'extérieur (MQTT, page web), sans le fichier d'image que seule l'app peut joindre. Le texte est lu comme
+         * [Notice.parse] le lira, sans les espaces de tout genre autour : une espace insécable devant l'objet le cachait ici, pas là-bas.
+         */
         fun outside(raw: String): String = try {
-            org.json.JSONObject(raw).let { if (it.has("imageFile")) { it.remove("imageFile"); it.toString() } else raw }
+            org.json.JSONObject(raw.trim()).let { if (it.has("imageFile")) { it.remove("imageFile"); it.toString() } else raw }
         } catch (_: Throwable) { raw } // texte aux milliers de crochets imbriqués compris
     }
 

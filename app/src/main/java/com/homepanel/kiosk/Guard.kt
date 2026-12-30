@@ -65,9 +65,11 @@ object Guard {
     /**
      * Un chemin de Home Assistant bâti avec un nom venu d'ailleurs (image d'une notification, calendrier choisi sur la page) reste-t-il
      * où on le croit ? « camera.x/../../autre » ferait lire à la tablette, avec son jeton, n'importe quelle adresse de Home Assistant.
+     * Aucun caractère invisible non plus : le lecteur d'adresses retire tabulations et sauts de ligne avant de chercher les « .. », et
+     * « .<tab>. » en devenait un pour lui sans en être un pour nous.
      */
     fun plainPath(path: String): Boolean {
-        if (!path.startsWith("/") || path.startsWith("//") || '\\' in path) return false
+        if (!path.startsWith("/") || path.startsWith("//") || '\\' in path || path.any { it < ' ' || it == '\u007f' }) return false
         return path.substringBefore('?').substringBefore('#').split('/').none { seg -> seg.replace("%2e", ".", ignoreCase = true).let { it == "." || it == ".." } }
     }
 

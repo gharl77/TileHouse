@@ -2,6 +2,27 @@
 
 TileHouse uses calendar versioning: `YEAR.MONTH.N`.
 
+## 2026.12.6
+
+The last two releases, read again by an independent reviewer. Nothing serious; two protections of 2026.12.5 could still be worked around.
+
+**Security**
+
+- **A name stays a name, hidden characters included**: a tab or a line break slipped into the name of a calendar could still make the tablet read another address of Home Assistant with its token. A path with such a character is refused, and the page and a restored backup only keep real entity names as calendars.
+- **News feeds stay out of your home**: a feed from the Internet could still make the tablet call a device of your home by redirecting to it, or by serving an image under its own name when that name leads to a home address. Redirections are now checked, and only a feed hosted at home shows images of its own machine, for its own stories.
+- **The settings page** checks the PIN before it reads a request: an unknown device can no longer make the tablet hold large requests in memory, only to be refused.
+- A notification sent through MQTT or the page can no longer keep a picture stored on the tablet by starting with an unusual space.
+- The Immich key no longer follows a redirection from https to http, even on the same machine.
+
+**Reliability**
+
+- **A restored backup**: a PIN that could not be typed on the tablet (letters, fewer than four digits) is ignored, and an MQTT port outside the valid range is brought back into it.
+- **News**: the address of a story's image is kept only up to 2,000 characters.
+
+**Notes**
+
+- The notes of 2026.12.4 said that two tablets with the same MQTT name no longer disconnect each other without end. They still do, once a minute at most instead of every two seconds. The changelog now says so.
+
 ## 2026.12.5
 
 A second review, a week after the first one. Nothing serious was found; these are small reinforcements.
@@ -47,7 +68,7 @@ A full review of the app: security, reliability, speed. More than a hundred prob
 **Reliability**
 
 - **After Home Assistant restarts**, the calendar, forecast, peaks and collections keep their last answer instead of emptying for a quarter of an hour. One misspelled device no longer stops all the others from updating, and a connection that never answers is tried again.
-- **MQTT**: a command kept by the broker is no longer replayed at each reconnection, two tablets with the same name no longer disconnect each other without end, and a new address is followed at once.
+- **MQTT**: a command kept by the broker is no longer replayed at each reconnection, two tablets with the same name disconnect each other once a minute at most instead of every two seconds, and a new address is followed at once.
 - **Demo mode** no longer writes over your real settings, and a damaged backup file is refused before anything is erased.
 - **In-app updates** work on Android 12 and later, and can be started again if nobody answered Android's question.
 - **Numbers and dates**: today's consumption is right with a meter that goes back to zero at midnight, small prices keep their cents, rain follows the unit of the weather source, a date sensor reads *Sat 3:30 PM*, and the collection day is right on clock-change weekends.

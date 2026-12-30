@@ -77,6 +77,11 @@ class ConfigStore(ctx: Context) {
     private fun real(k: String, v: String) { if (!demo) p.edit().putString(k, v).apply() }
     private fun real(k: String, v: Int) { if (!demo) p.edit().putInt(k, v).apply() }
     /**
+     * Écrit le nom d'une entité ("" : aucune). Ce nom finit dans une adresse de Home Assistant : autre chose qu'un nom d'entité, venu de
+     * la page ou d'une sauvegarde, n'est pas gardé.
+     */
+    private fun entity(k: String, v: String) { if (v.isEmpty() || EntityId.valid(v)) real(k, v) }
+    /**
      * Fond d'écran : un dégradé ([Wallpapers.keys]) ou "photo" (photo personnelle, [PhotoWallpaper]).
      * Il n'est affiché que s'il n'y a pas de thème : c'est l'un ou l'autre (voir [chooseTheme] et [chooseWallpaper]).
      * En démo, la photo personnelle n'est jamais montrée.
@@ -364,7 +369,7 @@ class ConfigStore(ctx: Context) {
     /** Calendriers des collectes (vide = pas de pastille). */
     var recycleCalendar: String
         get() = if (demo) "calendar.collection" else p.getString("recycleCalendar", "") ?: ""
-        set(v) = real("recycleCalendar", v)
+        set(v) = entity("recycleCalendar", v)
     /** Mots clés cherchés dans le titre des événements (sans tenir compte des majuscules ni des accents). */
     var recycleKeyword: String
         get() = if (demo) "recycl" else p.getString("recycleKeyword", "recycl") ?: "recycl"
@@ -374,7 +379,7 @@ class ConfigStore(ctx: Context) {
         set(v) = real("wasteKeyword", v.trim())
     var wasteCalendar: String
         get() = if (demo) "calendar.collection" else p.getString("wasteCalendar", "") ?: ""
-        set(v) = real("wasteCalendar", v)
+        set(v) = entity("wasteCalendar", v)
 
     /** Serveur Immich du cadre photo (ex. http://192.168.1.20:2283) et clé API (chiffrée). */
     var immichUrl: String
@@ -393,7 +398,7 @@ class ConfigStore(ctx: Context) {
         set(v) = real("coverPrice", v)
     var peakCalendar: String
         get() = if (demo) "calendar.peaks" else p.getString("peakCalendar", "") ?: ""
-        set(v) = real("peakCalendar", v)
+        set(v) = entity("peakCalendar", v)
     /** Rappel (notification) avant le début d'une pointe, en minutes ; 0 = aucun. */
     var peakReminder: Int
         get() = if (demo) 0 else p.getInt("peakReminder", 60)
@@ -585,7 +590,7 @@ class ConfigStore(ctx: Context) {
         set(v) { if (demo) demoWeather = v else p.edit().putString("weather", v).apply() }
     var calendars: List<String>
         get() = if (demo) demoCalendars else csv("calendars")
-        set(v) { if (demo) demoCalendars = v else p.edit().putString("calendars", v.joinToString(",")).apply() }
+        set(v) { val names = v.filter { EntityId.valid(it) }; if (demo) demoCalendars = names else p.edit().putString("calendars", names.joinToString(",")).apply() }
     var persons: List<String>
         get() = if (demo) demoPersons else csv("persons")
         set(v) { if (demo) demoPersons = v else p.edit().putString("persons", v.joinToString(",")).apply() }
@@ -657,7 +662,7 @@ class ConfigStore(ctx: Context) {
     }
     var mqttPort: Int
         get() = p.getInt("mqttPort", 1883)
-        set(v) = p.edit().putInt("mqttPort", v).apply()
+        set(v) = p.edit().putInt("mqttPort", v.coerceIn(1, 65535)).apply()
     var mqttUser: String
         get() = p.getString("mqttUser", "") ?: ""
         set(v) = p.edit().putString("mqttUser", v).apply()
@@ -910,7 +915,8 @@ class ConfigStore(ctx: Context) {
         o.optJSONObject("secrets")?.let { s ->
             if (s.str("token").isNotEmpty()) token = s.str("token")
             if (s.str("mqttPass").isNotEmpty()) mqttPass = s.str("mqttPass")
-            if (s.has("pin") && (trusted || empty)) pin = s.str("pin")
+            // La règle du code tapé sur la tablette : des chiffres, quatre au moins. Un autre ne pourrait plus y être tapé.
+            if (s.has("pin") && (trusted || empty)) s.str("pin").takeIf { code -> code.all { it.isDigit() } }?.let { Guard.newPin(it, pin) }?.let { pin = it }
             if (s.str("immichKey").isNotEmpty()) immichKey = s.str("immichKey")
             if (s.str("musicToken").isNotEmpty()) musicToken = s.str("musicToken")
             if (s.str("tmdbKey").isNotEmpty()) tmdbKey = s.str("tmdbKey")

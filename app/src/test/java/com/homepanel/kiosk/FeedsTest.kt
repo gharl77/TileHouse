@@ -1,6 +1,7 @@
 package com.homepanel.kiosk
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -119,6 +120,81 @@ class FeedsTest {
         // La machine d'un flux de la maison, elle, répond.
         assertEquals("ok", Feeds.guarded(okhttp3.OkHttpClient()) { setOf("127.0.0.1") }.newCall(request).execute().use { it.body?.string() })
         assertTrue(got.poll(5, java.util.concurrent.TimeUnit.SECONDS).orEmpty().startsWith("GET /a.jpg"))
+        server.close()
+    }
+
+    /** L'adresse d'une image n'a pas à faire des milliers de caractères : celle-là n'est pas gardée, les autres nouvelles oui. */
+    @Test fun anEndlessImageAddressIsNotKept() {
+        val long = "https://exemple.com/a.jpg?x=" + "a".repeat(5_000)
+        val items = parse("""<rss><channel><item><title>T</title><enclosure url="$long" type="image/jpeg"/></item>
+            <item><title>U</title><enclosure url="https://exemple.com/b.jpg" type="image/jpeg"/></item></channel></rss>""")
+        assertEquals(listOf("T", "U"), items.map { it.title }); assertNull(items[0].image); assertEquals("https://exemple.com/b.jpg", items[1].image)
+    }
+
+    /** Petite machine de la maison : note la première ligne de chaque demande reçue ("" si rien n'est arrivé) et répond ce que dit [answer]. */
+    private fun machine(times: Int, answer: (String) -> String): Pair<java.net.ServerSocket, java.util.concurrent.LinkedBlockingQueue<String>> {
+        val server = java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"))
+        val got = java.util.concurrent.LinkedBlockingQueue<String>()
+        Thread {
+            repeat(times) {
+                try {
+                    server.accept().use { s ->
+                        s.soTimeout = 1500
+                        val line = try { s.getInputStream().bufferedReader().readLine() } catch (_: java.io.IOException) { null }
+                        got.add(line ?: "")
+                        if (line != null) s.getOutputStream().apply { write(answer(line).toByteArray()); flush() }
+                    }
+                } catch (_: Exception) {}
+            }
+        }.apply { isDaemon = true; start() }
+        return server to got
+    }
+    private val ok = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+    private fun java.util.concurrent.LinkedBlockingQueue<String>.next() = poll(5, java.util.concurrent.TimeUnit.SECONDS)
+
+    /** Un flux d'Internet ne profite pas d'une redirection pour faire appeler la maison ; un flux de la maison, lui, peut y rester. */
+    @Test fun aFeedFromTheInternetIsNotRedirectedIntoTheHouse() {
+        val internet = Feeds.Origin()
+        assertTrue(internet.mayReach(atHome = false)); assertTrue(internet.mayReach(atHome = false)); assertFalse(internet.mayReach(atHome = true)); assertFalse(internet.home)
+        val local = Feeds.Origin()
+        assertTrue(local.mayReach(atHome = true)); assertTrue(local.mayReach(atHome = true)); assertTrue(local.mayReach(atHome = false)); assertTrue(local.home)
+    }
+
+    /** La redirection refusée n'est jamais demandée ; celle d'un flux de la maison est suivie. */
+    @Test fun aRefusedRedirectionIsNeverAsked() {
+        val (server, got) = machine(3) { if (it.startsWith("GET /rss ")) "HTTP/1.1 302 Found\r\nLocation: /ailleurs\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" else ok }
+        val http = Feeds.followed(okhttp3.OkHttpClient())
+        fun ask(origin: Feeds.Origin) = okhttp3.Request.Builder().url("http://127.0.0.1:${server.localPort}/rss").tag(Feeds.Origin::class.java, origin).build()
+        // Un flux d'Internet (sa première machine était dehors) renvoyé vers la maison : rien ne part.
+        val internet = Feeds.Origin().apply { mayReach(atHome = false) }
+        assertThrows(java.io.IOException::class.java) { http.newCall(ask(internet)).execute() }
+        assertEquals("", got.next())
+        // Un flux de la maison suit sa propre redirection, et on sait qu'il est de la maison.
+        val local = Feeds.Origin()
+        assertEquals("ok", http.newCall(ask(local)).execute().use { it.body?.string() })
+        assertTrue(local.home); assertTrue(got.next().orEmpty().startsWith("GET /rss")); assertTrue(got.next().orEmpty().startsWith("GET /ailleurs"))
+        server.close()
+    }
+
+    /** Seul un flux de la maison montre des images de la maison, et seulement celles de sa propre machine. */
+    @Test fun onlyAFeedOfTheHouseShowsImagesOfItsOwnMachine() {
+        fun feed(home: Boolean, vararg images: String) = Feeds.Feed(images.map { Feeds.Item("t", "", 0L, it) }, null, 0L, home)
+        val allowed = Feeds.homeImages(mapOf(
+            "http://192.168.1.50:8080/rss" to feed(true, "http://192.168.1.50:8080/img/a.jpg", "http://192.168.1.1/cm?cmnd=Power%20On", "https://images.example/b.jpg"),
+            "https://nouvelles.example/rss" to feed(false, "http://nouvelles.example/cm?cmnd=Power%20On", "http://192.168.1.50:8080/admin?x=1")))
+        assertEquals(mapOf("http://192.168.1.50:8080/img/a.jpg" to "192.168.1.50"), allowed)
+    }
+
+    /** Un flux d'Internet qui vise la machine d'un flux de la maison n'obtient rien ; l'image que ce flux montre lui-même est servie. */
+    @Test fun anImageOfTheHouseIsOnlyForItsOwnFeed() {
+        val (server, got) = machine(2) { ok }
+        val base = "http://127.0.0.1:${server.localPort}"
+        val home = mapOf("$base/img/a.jpg" to "127.0.0.1")
+        val http = Feeds.guarded(okhttp3.OkHttpClient(), Feeds::homeOf)
+        assertThrows(java.io.IOException::class.java) { http.newCall(Feeds.imageRequest("$base/admin?x=1", home).build()).execute() }
+        assertEquals("", got.next())
+        assertEquals("ok", http.newCall(Feeds.imageRequest("$base/img/a.jpg", home).build()).execute().use { it.body?.string() })
+        assertTrue(got.next().orEmpty().startsWith("GET /img/a.jpg"))
         server.close()
     }
 }

@@ -86,4 +86,27 @@ class PageAccessTest {
         assertArrayEquals(data, WebServer.readBody(slow(data), 2_000_000)); assertEquals(0, WebServer.readBody(slow(ByteArray(0)), 2_000_000).size)
         assertEquals(0, WebServer.readBody(slow(data), 0).size); assertEquals(0, WebServer.readBody(slow(data), -5).size)
     }
+
+    /** Le code PIN se vérifie avant le corps de la demande : refusée, elle est lue jusqu'au bout (le navigateur reçoit le refus) sans être gardée. */
+    @Test fun aRefusedRequestIsReadButNotKept() {
+        class Sent(val d: ByteArray) : InputStream() {
+            var at = 0
+            override fun read() = if (at < d.size) d[at++].toInt() and 0xFF else -1
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (at >= d.size) return -1
+                val n = minOf(len, 1_000, d.size - at); d.copyInto(b, off, at, at + n); at += n; return n
+            }
+        }
+        val data = """{"message":"${"a".repeat(300_000)}"}""".toByteArray()
+        val no = WebServer.Reply(401, "application/json", "{}")
+        var routed = 0
+        val refused = Sent(data)
+        assertTrue(WebServer.answer(refused, data.size, no) { routed++; WebServer.Reply(200, "application/json", it) } === no)
+        assertEquals(0, routed); assertEquals(data.size, refused.at)
+        // Annoncée plus grosse qu'elle n'est : on s'arrête à la fin de l'envoi.
+        val cut = Sent(data); WebServer.answer(cut, 2_000_000, no) { no }; assertEquals(data.size, cut.at)
+        // Acceptée : le corps arrive entier à qui répond.
+        val reply = WebServer.answer(Sent(data), data.size, null) { routed++; WebServer.Reply(200, "application/json", it) }
+        assertEquals(1, routed); assertEquals(String(data), reply.body)
+    }
 }

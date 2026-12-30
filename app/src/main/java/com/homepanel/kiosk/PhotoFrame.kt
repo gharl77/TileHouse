@@ -38,10 +38,14 @@ object PhotoFrame {
 
     /**
      * Serveur derrière un portail, ou ancien nom de domaine repris par un autre : une redirection emportait la clé des photos de la
-     * famille vers une autre machine. Elle n'accompagne que les demandes faites à celle de [immich].
+     * famille vers une autre machine. Elle n'accompagne que les demandes faites à celle de [immich], et jamais en clair (http) quand
+     * son adresse est en https : elle se lirait sur le Wi-Fi.
      */
-    internal fun withoutKeyElsewhere(r: Request, immich: String): Request =
-        if (r.header("x-api-key") == null || r.url.host == immich.toHttpUrlOrNull()?.host) r else r.newBuilder().removeHeader("x-api-key").build()
+    internal fun withoutKeyElsewhere(r: Request, immich: String): Request {
+        val home = immich.toHttpUrlOrNull()
+        val same = home != null && r.url.host == home.host && (r.url.isHttps || !home.isHttps)
+        return if (r.header("x-api-key") == null || same) r else r.newBuilder().removeHeader("x-api-key").build()
+    }
 
     private fun request(path: String, body: JSONObject? = null): Request? = try {
         Request.Builder().url(cfg.immichUrl.trimEnd('/') + path)

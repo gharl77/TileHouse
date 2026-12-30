@@ -65,4 +65,12 @@ class UntrustedContentTest {
         val away = PhotoFrame.withoutKeyElsewhere(ask("https://portail.exemple.com/login"), home)
         assertNull(away.header("x-api-key")); assertEquals("application/json", away.header("Accept")); assertNull(PhotoFrame.withoutKeyElsewhere(ask("https://photos.exemple.org/x"), "").header("x-api-key"))
     }
+
+    /** De https vers http, même sur la même machine, la clé voyagerait en clair sur le Wi-Fi. */
+    @Test fun theImmichKeyDoesNotTravelInTheClear() {
+        fun ask(url: String) = Request.Builder().url(url).header("x-api-key", "cle").build()
+        assertNull(PhotoFrame.withoutKeyElsewhere(ask("http://photos.exemple.org/api/albums"), "https://photos.exemple.org").header("x-api-key"))
+        assertEquals("cle", PhotoFrame.withoutKeyElsewhere(ask("https://photos.exemple.org/api/albums"), "https://photos.exemple.org").header("x-api-key"))
+        assertEquals("cle", PhotoFrame.withoutKeyElsewhere(ask("http://photos.exemple.org:2283/api/albums"), "http://photos.exemple.org:2283").header("x-api-key"))
+    }
 }
